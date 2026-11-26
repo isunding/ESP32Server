@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """把路由器上的播放列表整理成对外发布的三套格式（六份文件），并可上传到站点。
 
+日常入口是同目录的 publish.py（默认只校验、`--upload` 才发布）；本文件负责生成与上传的底层实现。
+
 用法：
     python mirouter/tools/publish_lists.py                        # 从 10.0.0.1 拉取，生成到 dist/publish/
     python mirouter/tools/publish_lists.py --out D:/tmp/lists      # 指定输出目录
