@@ -25,11 +25,14 @@ CGI_DIR = BASE + "/www/cgi-bin"
 
 
 class Transport:
-    def __init__(self, host, user, password, port=22):
+    def __init__(self, host, user, password, port=22, hostkey=None):
         self.host = host
         self.user = user
         self.password = password
         self.port = str(port)
+        # 可选的主机密钥指纹（SHA256:…）。路由器重建密钥后会变，
+        # 显式传入时 plink 会校验本次连接，不一致直接失败而不是静默连上。
+        self.hostkey = hostkey
         self.plink = shutil.which("plink")
         self.pscp = shutil.which("pscp")
         self.ssh = shutil.which("ssh")
@@ -40,9 +43,12 @@ class Transport:
         return "%s@%s" % (self.user, self.host)
 
     def _auth(self):
+        out = []
+        if self.plink and self.hostkey:
+            out += ["-hostkey", self.hostkey]
         if self.plink and self.password:
-            return ["-pw", self.password]
-        return []
+            out += ["-pw", self.password]
+        return out
 
     def run(self, command):
         if self.plink:
