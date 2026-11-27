@@ -13,7 +13,7 @@
 | `iptv/` | 部署与保活脚本、播放列表生成器、控制台页面 | `/data/iptv/`、`/data/iptv/www/iptv/pages/` |
 | `inject/` | 原厂管理页的入口注入片段 | `/data/iptv/www/inject/` |
 | `bin/` | udpxy、rtp2httpd 二进制 | `/data/iptv/bin/` |
-| `tools/` | 部署脚本 `deploy.py` | 本机运行 |
+| `tools/` | 本机脚本：部署 `deploy.py`、列表发布 `publish.py`、回看地址刷新 `catchup.py` | 本机运行 |
 
 ## 服务与端口
 

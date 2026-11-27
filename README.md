@@ -196,11 +196,12 @@ python esp32-s3/scripts/flash.py esp32-s3/main.py esp32-s3/www/index.html ...
 │   ├── iptv/              启停脚本、播放列表生成器、控制台页面
 │   ├── inject/            原厂管理页的入口注入片段
 │   ├── bin/               udpxy、rtp2httpd
-│   └── tools/             部署脚本
+│   └── tools/             部署、列表发布与回看地址刷新脚本
 └── docs/
     ├── ARCHITECTURE.md  ARCHITECTURE.en.md
     ├── CONFIG.md        CONFIG.en.md
-    └── DEPLOY.md        DEPLOY.en.md
+    ├── DEPLOY.md        DEPLOY.en.md
+    └── CATCHUP.md       回看地址更新与定时任务
 ```
 
 `www/` 由 `web/` 经 `scripts/build.py` 生成；页面修改应在 `web/` 下进行。
