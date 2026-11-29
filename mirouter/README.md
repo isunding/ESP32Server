@@ -104,10 +104,36 @@ ssh root@10.0.0.1 'sh /tmp/wan_probe.sh'
 自检：
 
 ```bash
-curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/news?a=cache"curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/sysstat?a=stat"
+curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/news?a=cache"
+curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/sysstat?a=stat"
 curl --noproxy "*" "http://10.0.0.1:12123/status"
 curl --noproxy "*" "http://10.0.0.1:5140/status"
 ```
+
+## 泛洪监控
+
+LAN 口新接入设备、怀疑广播风暴或环路时，`tools/flood_guard.sh` 持续采样端口广播计数，
+越限时把端口从 VLAN 1 移除（本机 swconfig 没有 enable/disable 属性）。VLAN 2 与 VLAN 43
+不动，上网与 IPTV 不受影响；隔离后不自动恢复。
+
+网关的 sshd 会清理会话内启动的后台进程，`nohup` 无效，需由 cron 每分钟拉起；脚本带单实例锁，
+不会叠加进程。
+
+```bash
+scp mirouter/tools/flood_guard.sh root@10.0.0.1:/tmp/
+ssh root@10.0.0.1
+crontab -l > /tmp/ct.bak
+(crontab -l; echo '* * * * * sh /tmp/flood_guard.sh 1 3 >/dev/null 2>&1') | crontab -
+# 结束后恢复
+crontab /tmp/ct.bak; rm -f /tmp/flood_guard.sh /tmp/flood_guard.log /tmp/flood_guard.pid /tmp/ct.bak
+```
+
+判定阈值：单口广播超过 1000/s 立即隔离；超过 600/s 连续 3 个采样窗口隔离；同一 MAC 出现在
+多个端口时隔离两个受监控端口。日志写在 `/tmp/flood_guard.log`，隔离动作会把 VLAN 1 的前后
+端口串和恢复命令一并记下。
+
+端口日常广播量在 1~5/s；设备上线、DHCP 续约、mDNS 发现在短时间内可达 200~300/s，属正常，
+阈值不宜设得比这更低。
 
 ## 凭据
 
