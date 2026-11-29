@@ -104,6 +104,13 @@ fi
 ip link set "$IPTV_IFACE" up 2>/dev/null
 ip addr add "$IPTV_ADDR/24" dev "$IPTV_IFACE" 2>/dev/null
 
+# ---------------------------------------------------------------- 内核接收缓冲
+# rtp2httpd 的 -B 由 setsockopt 下发, 会被 net.core.rmem_max 截断: 默认 163840
+# 使 -B 2097152 实际只有 160KB, 4K 流 (约 5MB/s) 只剩 32ms 余量, 抖动即丢包花屏。
+# /etc 是 ramfs, sysctl.conf 与 sysctl.d/* 重启即失, 所以每次执行时校准一次。
+RMAX=/proc/sys/net/core/rmem_max
+[ "$(cat "$RMAX" 2>/dev/null)" = "2097152" ] || echo 2097152 > "$RMAX" 2>/dev/null
+
 # ---------------------------------------------------------------- 服务保活
 # udpxy: 组播转 HTTP, 监听 12123, 从 IPTV VLAN 收组播
 if ! pidof udpxy >/dev/null 2>&1; then
@@ -115,7 +122,10 @@ if ! pidof rtp2httpd >/dev/null 2>&1; then
   # -O '*' : CORS 允许任意来源（电视/手机 App 跨域拉流需要）
   # --external-m3u-update-interval: 重读 M3U 与重抓 EPG 的间隔（秒）。
   #   build 时仅在 M3U 内容变化才发 HUP，这里的间隔作为兜底。
-  "$BASE/bin/rtp2httpd" -l 0.0.0.0:5140 -r "$IPTV_IFACE" -m 10 -B 524288 -O '*' \
+  # -B 2097152 : UDP 接收缓冲 2MB。4K 源实测约 5MB/s, 2MB 约 0.42 秒,
+  #   512KB 只有 0.1 秒, 调度抖动或链路重传即可抽空, 表现为卡顿。
+  #   实际值受上面的 net.core.rmem_max 限制, 改这里必须同时确认那里已放开。
+  "$BASE/bin/rtp2httpd" -l 0.0.0.0:5140 -r "$IPTV_IFACE" -m 10 -B 2097152 -O '*' \
     -M "file://$BASE/www/iptv/iptv-r2h.m3u" -I 0 --external-m3u-update-interval 43200 \
     --pid-file /var/run/rtp2httpd.pid >/dev/null 2>&1 &
 fi
@@ -145,9 +155,6 @@ case "$ctm" in
   ''|*[!0-9]*) ;;
   *) [ "$ctm" -gt 8192 ] && echo 8192 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null ;;
 esac
-# conntrack 字节记账 (每设备流量统计需要)
-read -r cta < /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null
-[ "$cta" = "1" ] || echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null
 
 # 天气历史数据: 一次性回填过去 7 天 (纯数据, 不含代码), 缓存 12 小时
 if [ -f "$BASE/www/cgi-bin/weatherhist" ] && [ ! -s /tmp/weather_hist.json ]; then
@@ -268,7 +275,7 @@ NGEOF
   fi
 
   # 所有 CGI 路由逐条补齐
-  for ep in iptv ntpctl weather weatherhist svcstat sysstat memctl netperip; do
+  for ep in iptv ntpctl weather weatherhist svcstat sysstat memctl; do
     [ -f "$BASE/www/cgi-bin/$ep" ] || continue
     add_route "$ep"
   done

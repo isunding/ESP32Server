@@ -114,7 +114,6 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
 | 路径 | 用途 |
 |---|---|
 | `/cgi-bin/sysstat?a=stat` `?a=dhcp` `?a=arp` | 设备状态、租约、ARP |
-| `/cgi-bin/netperip` | 按设备汇总的流量 |
 | `/cgi-bin/weather?a=data` | 天气聚合数据 |
 | `/cgi-bin/weatherhist?a=history` | 近 7 天历史天气 |
 | `/cgi-bin/iptv?a=list` | 频道库 |

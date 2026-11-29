@@ -46,7 +46,6 @@
 | `svcstat` | `port=<端口>` | 探测本机服务端口，供页面判断在线状态 |
 | `sysstat` | `a=stat`、`a=dhcp`、`a=arp` | CPU、内存、负载、温度、流量、租约、ARP |
 | `memctl` | `a=analyze`、`a=clean` | 内存构成分析与释放可回收页 |
-| `netperip` | `a=sample`、无参数 | 按设备汇总 conntrack 上下行流量 |
 
 ## 运行约束
 

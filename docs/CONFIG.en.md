@@ -117,7 +117,6 @@ Data source address. The device requests these CGI:
 | Path | Purpose |
 |---|---|
 | `/cgi-bin/sysstat?a=stat` `?a=dhcp` `?a=arp` | Device status, leases, ARP |
-| `/cgi-bin/netperip` | Per-device traffic |
 | `/cgi-bin/weather?a=data` | Aggregated weather |
 | `/cgi-bin/weatherhist?a=history` | Last 7 days of weather |
 | `/cgi-bin/iptv?a=list` | Channel library |

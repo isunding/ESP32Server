@@ -145,17 +145,6 @@ td.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color
   <div class="grid" id="netGrid"></div>
 </div>
 
-<div class="card">
-  <h2>终端流量排行</h2>
-  <div class="tabs">
-    <button class="on" onclick="switchDevSort('total',this)">总流量</button>
-    <button onclick="switchDevSort('down',this)">下行</button>
-    <button onclick="switchDevSort('up',this)">上行</button>
-  </div>
-  <div class="scroll" id="devBox"><div class="hint">加载中…</div></div>
-  <div class="hint" id="devHint">基于 conntrack 连接计数统计（重启后归零）</div>
-</div>
-
 </div>
 
 <script>
@@ -468,70 +457,6 @@ async function cleanMem(){
   }
 }
 
-/* ---------- 终端流量排行 ---------- */
-var DEV_SORT = 'total';
-var DEV_LAST = null;
-
-function switchDevSort(s, btn){
-  DEV_SORT = s;
-  document.querySelectorAll('#devBox').length;
-  var tabs = document.querySelectorAll('.card:last-child .tabs button');
-  tabs.forEach(function(b){ b.classList.remove('on'); });
-  if (btn) btn.classList.add('on');
-  if (DEV_LAST) renderDevices(DEV_LAST);
-}
-
-function renderDevices(list){
-  var box = $('devBox');
-  var arr = (list || []).slice();
-  arr.sort(function(a, b){
-    if (DEV_SORT === 'up') return (b.up||0) - (a.up||0);
-    if (DEV_SORT === 'down') return (b.down||0) - (a.down||0);
-    return ((b.up||0)+(b.down||0)) - ((a.up||0)+(a.down||0));
-  });
-  arr = arr.slice(0, 20);
-
-  if (!arr.length) {
-    box.innerHTML = '<div class="hint">暂无流量数据</div>';
-    return;
-  }
-
-  var maxTotal = 1;
-  arr.forEach(function(x){ maxTotal = Math.max(maxTotal, (x.up||0)+(x.down||0)); });
-
-  box.innerHTML = '<table style="font-size:12px"><thead><tr>' +
-    '<th style="width:12px"></th><th>设备</th><th>IP</th>' +
-    '<th style="text-align:right">↓下行</th><th style="text-align:right">↑上行</th>' +
-    '</tr></thead><tbody>' + arr.map(function(x){
-      var tot = (x.up||0) + (x.down||0);
-      var pct = Math.round(tot / maxTotal * 100);
-      var barCol = pct > 80 ? '#f85149' : (pct > 50 ? '#d29922' : '#58a6ff');
-      return '<tr>' +
-        '<td>' + (x.online ? '<span class="on-dot"></span>' : '<span class="on-dot" style="background:#484f58;box-shadow:none"></span>') + '</td>' +
-        '<td style="max-width:88px;overflow:hidden;text-overflow:ellipsis">' + esc(x.name) +
-          '<div class="bar" style="height:3px;margin-top:4px"><i style="width:' + pct + '%;background:' + barCol + '"></i></div></td>' +
-        '<td class="mono" style="color:var(--fg)">' + esc(x.ip) + '</td>' +
-        '<td class="mono" style="text-align:right;color:#58a6ff">' + fmtBytes(x.down||0) + '</td>' +
-        '<td class="mono" style="text-align:right;color:#3fb950">' + fmtBytes(x.up||0) + '</td>' +
-        '</tr>';
-    }).join('') + '</tbody></table>';
-
-  var online = arr.filter(function(x){ return x.online; }).length;
-  $('devHint').textContent = '在线 ' + online + ' 台 · 共 ' + arr.length +
-    ' 台有流量 · 按' + (DEV_SORT === 'up' ? '上行' : (DEV_SORT === 'down' ? '下行' : '总流量')) + '排序';
-}
-
-async function loadDevices(){
-  try {
-    var r = await fetch('/cgi-bin/netperip?a=devices', {cache:'no-store'});
-    var d = await r.json();
-    DEV_LAST = d.devices || [];
-    renderDevices(DEV_LAST);
-  } catch (e) {
-    $('devBox').innerHTML = '<div class="hint" style="color:var(--bad)">读取失败</div>';
-  }
-}
-
 /* ---------- 刷新 ---------- */
 async function refresh(manual){
   try {
@@ -547,9 +472,7 @@ async function refresh(manual){
 
 refresh(true);
 loadTab();
-loadDevices();
 loadMem();
-setInterval(loadDevices, 5000);
 setInterval(loadMem, 5000);
 TIMER = setInterval(() => refresh(false), 3000);
 setInterval(() => { if (CUR_TAB === 'arp') loadTab(); }, 15000);
