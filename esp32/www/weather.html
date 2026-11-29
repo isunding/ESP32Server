@@ -343,6 +343,10 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
   /* 实况天气图标独立成行，不与 17px 的天气文字共用字号 */
   .now .txt .wx-ic{display:block;font-size:40px;line-height:1.15;margin-bottom:2px}
 
+  /* 实况四格：每格顶部一张小图形，数值在图形下方 */
+  .metric .mic{width:34px;height:34px;margin:0 auto 4px;color:var(--fg2)}
+  .metric .mic svg{display:block;width:100%;height:100%;overflow:visible}
+
   /* 图表：viewBox 定宽 660，宽度交给容器自适应 */
   .chart{position:relative}
   .chart svg{display:block;width:100%;height:auto}
@@ -361,6 +365,13 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
 
   /* 生活指数：多一行建议文字 */
   .idx .it p{margin:3px 0 0;font-size:11.5px;line-height:1.45;color:var(--fg2)}
+  /* 图标 + 名称 + 适宜度同处一行，图标与等级文字同色；左色条也取该色 */
+  .idx .it{border-left:3px solid transparent}
+  .idx .it .h{display:flex;align-items:center;gap:6px}
+  .idx .it .h .ico{width:18px;height:18px;flex:0 0 18px}
+  .idx .it .h .ico svg{display:block;width:100%;height:100%}
+  .idx .it .h b{display:inline;font-size:12.5px;margin:0}
+  .idx .it .h .lv{margin-left:auto;font-size:11px;font-weight:600;white-space:nowrap}
   .warn-item .bd{white-space:pre-wrap}
   /* 预警：左列等级徽章（图形 + 中英文）+ 右列正文 */
   .warn-item{display:flex;gap:10px;align-items:center}
@@ -385,18 +396,19 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
   #days .day .arw{font-size:10px;color:var(--fg2);opacity:.5;
     transition:transform .2s;margin-left:2px}
   #days .day.open .arw{transform:rotate(90deg)}
-  #days .day .meta{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:6px 10px;
-    font-size:11.5px;color:var(--fg2)}
-  #days .day .meta em{font-style:normal;display:inline-flex;align-items:center;gap:3px}
-  #days .day .meta em.rain{color:#58a6ff}
+  /* 左侧列两行：短日期在上，星期在下 */
+  #days .day .d{display:flex;flex-direction:column;line-height:1.22}
+  #days .day .d .dd{font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums}
+  #days .day .d .dw{font-size:13.5px}
+  /* 右侧列两行：温度在上，降水量在下 */
+  #days .day .r{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}
+  #days .day .r .t{font-size:13.5px;white-space:nowrap}
+  #days .day .r .rm{font-size:11px;color:#58a6ff;white-space:nowrap;
+    font-variant-numeric:tabular-nums}
+  #days .day .r .rm.dim{color:var(--fg2);opacity:.55}
   #days .day .detail{flex:0 0 100%;display:none;padding:10px 4px 4px;
     margin-top:8px;border-top:1px dashed var(--line)}
   #days .day.open .detail{display:block}
-  .dt-rain{display:flex;align-items:center;gap:8px;margin-bottom:8px;
-    font-size:12px;color:var(--fg2)}
-  .dt-rain b{color:var(--fg);font-weight:600}
-  .dt-rain .rl{height:6px;flex:1;background:var(--bg3);border-radius:3px;overflow:hidden}
-  .dt-rain .rl i{display:block;height:100%;background:#58a6ff;border-radius:3px}
   .dt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px}
   .dt-grid .g{background:var(--bg3);border:1px solid var(--line);
     border-radius:9px;padding:8px 10px}
@@ -409,14 +421,20 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
   /* 窄屏：7 天列表的固定列（日期 / 图标 / 温度条 / 温度）挤占宽度，
      天气文字只剩几十像素被省略号截断。这里压缩固定列并允许文字折行。 */
   @media (max-width:520px){
-    #days .day{gap:6px}
-    #days .day .d{width:40px;font-size:13px}
-    #days .day .i{font-size:16px;width:20px;flex:0 0 20px}
+    /* 手机上一行塞了六列，天气文字只剩几十像素。这里加大行高、
+       收起温度区间条，把宽度让给文字，允许折成两行。 */
+    #days .day{gap:6px;padding:11px 0;align-items:center}
+    #days .day .d{width:40px;line-height:1.3}
+    #days .day .d .dd{font-size:11px}
+    #days .day .d .dw{font-size:13.5px}
+    #days .day .i{font-size:17px;width:20px;flex:0 0 20px}
     #days .day .s{flex:1 1 0;min-width:0;overflow:visible;text-overflow:clip;
-      white-space:normal;line-height:1.25}
-    #days .day .bar{width:44px}
-    #days .day .r{font-size:12.5px}
-    #days .day .arw{margin-left:0;font-size:9px}
+      white-space:normal;line-height:1.35;font-size:12.5px}
+    #days .day .bar{display:none}
+    #days .day .r .t{font-size:12.5px}
+    #days .day .r .rm{font-size:10.5px}
+    /* 整行都可点，窄屏不再留箭头，省下的宽度给天气文字 */
+    #days .day .arw{display:none}
   }
 
   /* 路由器原始天气页入口 */
@@ -458,10 +476,14 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
       </div>
       <div class="feels" id="feels">—</div>
       <div class="metrics">
-        <div class="metric"><div class="k">湿度</div><div class="v" id="hum">—</div></div>
-        <div class="metric"><div class="k">风向</div><div class="v" id="wind">—</div></div>
-        <div class="metric"><div class="k">风力</div><div class="v" id="scale">—</div></div>
-        <div class="metric"><div class="k">气压</div><div class="v" id="press">—</div></div>
+        <div class="metric"><div class="mic" id="humIc"></div>
+          <div class="k">湿度</div><div class="v" id="hum">—</div></div>
+        <div class="metric"><div class="mic" id="dirIc"></div>
+          <div class="k">风向</div><div class="v" id="wind">—</div></div>
+        <div class="metric"><div class="mic" id="sclIc"></div>
+          <div class="k">风力</div><div class="v" id="scale">—</div></div>
+        <div class="metric"><div class="mic" id="prsIc"></div>
+          <div class="k">气压</div><div class="v" id="press">—</div></div>
       </div>
     </div>
   </div>
@@ -875,9 +897,33 @@ function svgEl(tag, attrs) {
   return e;
 }
 
+/* Catmull-Rom 转三次贝塞尔：把折点连成平滑曲线。
+   tension 越小越贴直线，0.16 接近手绘的平滑观感。 */
+function smoothPath(pts) {
+  if (pts.length < 2) return "";
+  var d = "M" + pts[0][0].toFixed(1) + " " + pts[0][1].toFixed(1);
+  var t = 0.16;
+  for (var i = 0; i < pts.length - 1; i++) {
+    var p0 = pts[i - 1] || pts[i];
+    var p1 = pts[i];
+    var p2 = pts[i + 1];
+    var p3 = pts[i + 2] || p2;
+    d += "C" + (p1[0] + (p2[0] - p0[0]) * t).toFixed(1) + " " +
+               (p1[1] + (p2[1] - p0[1]) * t).toFixed(1) + " " +
+               (p2[0] - (p3[0] - p1[0]) * t).toFixed(1) + " " +
+               (p2[1] - (p3[1] - p1[1]) * t).toFixed(1) + " " +
+               p2[0].toFixed(1) + " " + p2[1].toFixed(1);
+  }
+  return d;
+}
+
 function drawChart(host, o) {
   host.innerHTML = "";
-  var W = 660, H = o.height || 220, P = { l: 34, r: 34, t: 14, b: 26 };
+  /* 窄屏用 430 宽的 viewBox：等比缩放后图形更高、标签更大，不会压成一条扁带 */
+  var NARROW = (window.innerWidth || 900) <= 520;
+  var W = NARROW ? 430 : 660;
+  var H = o.height || 220, P = NARROW ? { l: 30, r: 26, t: 14, b: 26 }
+                                      : { l: 34, r: 34, t: 14, b: 26 };
   var iw = W - P.l - P.r, ih = H - P.t - P.b;
   var n = o.labels.length;
   if (!n) { host.innerHTML = MR.empty("暂无数据"); return; }
@@ -933,18 +979,39 @@ function drawChart(host, o) {
     });
   });
 
-  /* 折线 */
+  /* 折线：s.smooth 时按段转平滑曲线，缺值处断开重起一段 */
   o.series.forEach(function (s) {
     if (s.type === "bar") return;
     var YF = (s.axis === "r") ? YR : YL;
-    var d = "", started = false;
+    var seg = [];
+    function flush() {
+      if (!seg.length) return;
+      var d;
+      if (s.smooth && seg.length > 2) {
+        d = smoothPath(seg);
+      } else {
+        d = "";
+        for (var k = 0; k < seg.length; k++) {
+          d += (k ? "L" : "M") + seg[k][0].toFixed(1) + " " + seg[k][1].toFixed(1) + " ";
+        }
+      }
+      svg.appendChild(svgEl("path", { d: d, fill: "none", stroke: s.color,
+        "stroke-width": 2.2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      seg = [];
+    }
     s.data.forEach(function (v, i) {
-      if (v === null || isNaN(v)) { started = false; return; }
-      d += (started ? "L" : "M") + X(i).toFixed(1) + " " + YF(v).toFixed(1) + " ";
-      started = true;
+      if (v === null || isNaN(v)) { flush(); return; }
+      seg.push([X(i), YF(v)]);
     });
-    svg.appendChild(svgEl("path", { d: d, fill: "none", stroke: s.color,
-      "stroke-width": 2.2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    flush();
+    /* 空心数据点：底色填充压住线段，描边取系列色 */
+    if (s.dots) {
+      s.data.forEach(function (v, i) {
+        if (v === null || isNaN(v)) return;
+        svg.appendChild(svgEl("circle", { cx: X(i), cy: YF(v), r: 3.2,
+          fill: "var(--bg2)", stroke: s.color, "stroke-width": 1.8 }));
+      });
+    }
   });
 
   /* 数值标签：点数超过 maxLabels 直接不画，避免糊成一团 */
@@ -1085,7 +1152,8 @@ function draw24(hs) {
 
   var series = [
     { name: "气温", color: "#ff9540", type: "line", data: temp, axis: "l",
-      labelUnit: "°", labelBelow: true, step: 2, labelColor: "#d97a1f", labelSize: 10 }
+      labelUnit: "°", labelBelow: true, step: 2, labelColor: "#d97a1f", labelSize: 10,
+      smooth: true }
   ];
   var rightUnit = "", rightRange = null;
   if (hasRain) {
@@ -1130,8 +1198,10 @@ function draw7(days) {
     labels: labels, height: 220, leftUnit: "°", rightUnit: "mm", rightNonNeg: true,
     showLabels: true, maxLabels: 10,
     series: [
-      { name: "最高温", color: "#ff6a00", type: "line", data: tmax, axis: "l", labelUnit: "°" },
-      { name: "最低温", color: "#58a6ff", type: "line", data: tmin, axis: "l", labelUnit: "°" },
+      { name: "最高温", color: "#ff6a00", type: "line", data: tmax, axis: "l",
+        labelUnit: "°", smooth: true, dots: true },
+      { name: "最低温", color: "#58a6ff", type: "line", data: tmin, axis: "l",
+        labelUnit: "°", smooth: true, dots: true },
       { name: "降水量", color: "#7ee787", type: "bar", data: pre, axis: "r", labelUnit: "mm" }
     ],
     hint: "悬停查看每天数值",
@@ -1172,8 +1242,10 @@ function drawHist() {
       labels: lb, height: 220, leftUnit: "°", rightUnit: "mm", rightNonNeg: true,
       showLabels: true, maxLabels: 10,
       series: [
-        { name: "最高温", color: "#ff6a00", type: "line", data: hi, axis: "l", labelUnit: "°" },
-        { name: "最低温", color: "#58a6ff", type: "line", data: lo, axis: "l", labelUnit: "°" },
+        { name: "最高温", color: "#ff6a00", type: "line", data: hi, axis: "l",
+          labelUnit: "°", smooth: true, dots: true },
+        { name: "最低温", color: "#58a6ff", type: "line", data: lo, axis: "l",
+          labelUnit: "°", smooth: true, dots: true },
         { name: "降水量", color: "#7ee787", type: "bar", data: pr, axis: "r", labelUnit: "mm" }
       ],
       hint: "悬停查看每天数值",
@@ -1302,6 +1374,35 @@ function idxColor(level) {
   if (n === 3) return "rgb(230,210,0)";
   if (n === 4) return "rgb(255,150,40)";
   return "rgb(215,25,45)";
+}
+
+/* 生活指数图标：取自 Lucide v0.544.0（ISC 许可）的路径数据，直接内联成 SVG，
+   运行时不引外部文件，也不新增请求。按和风的 type 索引，描边取 currentColor，
+   颜色由适宜度决定（见 idxColor）；未收录的类型退回通用提示圆点。 */
+var IDX_PATH = {
+  "1": '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />',
+  "2": '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" /> <circle cx="7" cy="17" r="2" /> <path d="M9 17h6" /> <circle cx="17" cy="17" r="2" />',
+  "3": '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z" />',
+  "4": '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6 3.56 0 6.06 2.54 7 6-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6Z" /> <path d="M18 12v.5" /> <path d="M16 17.93a9.77 9.77 0 0 1 0-11.86" /> <path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33" /> <path d="M10.46 7.26C10.2 5.88 9.17 4.24 8 3h5.8a2 2 0 0 1 1.98 1.67l.23 1.4" /> <path d="m16.01 17.93-.23 1.4A2 2 0 0 1 13.8 21H9.5a5.96 5.96 0 0 0 1.49-3.98" />',
+  "5": '<path d="M6 20a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2" /> <path d="M8 18V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v14" /> <path d="M10 20h4" /> <circle cx="16" cy="20" r="2" /> <circle cx="8" cy="20" r="2" />',
+  "6": '<path d="M12 5a3 3 0 1 1 3 3m-3-3a3 3 0 1 0-3 3m3-3v1M9 8a3 3 0 1 0 3 3M9 8h1m5 0a3 3 0 1 1-3 3m3-3h-1m-2 3v-1" /> <circle cx="12" cy="8" r="2" /> <path d="M12 10v12" /> <path d="M12 22c4.2 0 7-1.667 7-5-4.2 0-7 1.667-7 5Z" /> <path d="M12 22c-4.2 0-7-1.667-7-5 4.2 0 7 1.667 7 5Z" />',
+  "7": '<circle cx="12" cy="12" r="10" /> <path d="M8 14s1.5 2 4 2 4-2 4-2" /> <line x1="9" x2="9.01" y1="9" y2="9" /> <line x1="15" x2="15.01" y1="9" y2="9" />',
+  "8": '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" />',
+  "9": '<path d="m10 20-1.25-2.5L6 18" /> <path d="M10 4 8.75 6.5 6 6" /> <path d="m14 20 1.25-2.5L18 18" /> <path d="m14 4 1.25 2.5L18 6" /> <path d="m17 21-3-6h-4" /> <path d="m17 3-3 6 1.5 3" /> <path d="M2 12h6.5L10 9" /> <path d="m20 10-1.5 2 1.5 2" /> <path d="M22 12h-6.5L14 15" /> <path d="m4 10 1.5 2L4 14" /> <path d="m7 21 3-6-1.5-3" /> <path d="m7 3 3 6h4" />',
+  "10": '<path d="M12.8 19.6A2 2 0 1 0 14 16H2" /> <path d="M17.5 8a2.5 2.5 0 1 1 2 4H2" /> <path d="M9.8 4.4A2 2 0 1 1 11 8H2" />',
+  "11": '<circle cx="6" cy="15" r="4" /> <circle cx="18" cy="15" r="4" /> <path d="M14 15a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /> <path d="M2.5 13 5 7c.7-1.3 1.4-2 3-2" /> <path d="M21.5 13 19 7c-.7-1.3-1.5-2-3-2" />',
+  "12": '<path d="m11 10 3 3" /> <path d="M6.5 21A3.5 3.5 0 1 0 3 17.5a2.62 2.62 0 0 1-.708 1.792A1 1 0 0 0 3 21z" /> <path d="M9.969 17.031 21.378 5.624a1 1 0 0 0-3.002-3.002L6.967 14.031" />',
+  "13": '<path d="M12 2v2" /> <path d="m4.93 4.93 1.41 1.41" /> <path d="M20 12h2" /> <path d="m19.07 4.93-1.41 1.41" /> <path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" /> <path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z" />',
+  "14": '<path d="M8 6v6" /> <path d="M15 6v6" /> <path d="M2 12h19.6" /> <path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3" /> <circle cx="7" cy="18" r="2" /> <path d="M9 18h5" /> <circle cx="16" cy="18" r="2" />',
+  "15": '<circle cx="12" cy="12" r="4" /> <path d="M12 2v2" /> <path d="M12 20v2" /> <path d="m4.93 4.93 1.41 1.41" /> <path d="m17.66 17.66 1.41 1.41" /> <path d="M2 12h2" /> <path d="M20 12h2" /> <path d="m6.34 17.66-1.41 1.41" /> <path d="m19.07 4.93-1.41 1.41" />',
+  "16": '<path d="M2 4v16" /> <path d="M2 8h18a2 2 0 0 1 2 2v10" /> <path d="M2 17h20" /> <path d="M6 8v9" />'
+};
+var IDX_FALLBACK = '<circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/>';
+function idxIcon(t) {
+  var p = IDX_PATH[String(t == null ? "" : t)];
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    (p || IDX_FALLBACK) + "</svg>";
 }
 
 /* 上游可能给四种形状，统一摊平成列表再归一化：
@@ -1477,19 +1578,20 @@ function renderDays(ds, aird) {
   if (!ds.length) { host.innerHTML = MR.empty("无数据"); return; }
 
   /* 区间条用 7 天的整体高温/低温做同一把尺子，才能横向比较长短 */
-  var hi = -99, lo = 99, maxPr = 0;
+  var hi = -99, lo = 99;
   ds.forEach(function (d) {
     hi = Math.max(hi, +d.tempMax);
     lo = Math.min(lo, +d.tempMin);
-    maxPr = Math.max(maxPr, +(d.precip || 0));
   });
   var span = Math.max(1, hi - lo);
-  var anyRain = maxPr > 0;
   var aq = aqiByDay(aird);
 
   host.innerHTML = ds.map(function (d, i) {
     var dt = new Date((d.fxDate || "").replace(/-/g, "/"));
     var name = i === 0 ? "今天" : (i === 1 ? "明天" : "周" + WEEKS[dt.getDay()]);
+    /* 短日期取 "12/1" 形态：月与日都去掉前导零 */
+    var md = (d.fxDate || "").slice(5);
+    md = md ? (+md.slice(0, 2)) + "/" + (+md.slice(3, 5)) : "";
     var tmin = +d.tempMin, tmax = +d.tempMax;
     var bw = Math.max(6, (tmax - tmin) / span * 100);
     var bl = Math.min((tmin - lo) / span * 100, 100 - bw);
@@ -1498,16 +1600,14 @@ function renderDays(ds, aird) {
     if (d.textNight && d.textNight !== d.textDay) sky += "转" + d.textNight;
 
     var pr = +(d.precip || 0);
-    var pct = maxPr > 0 ? Math.round(pr / maxPr * 100) : 0;
-    var meta = pr > 0 ? '<em class="rain">☂️ ' + pr.toFixed(1) + " mm</em>"
-                      : (anyRain ? "<em>☂️ —</em>" : "");
+    var rain = pr > 0
+      ? '<span class="rm">☂️ ' + pr.toFixed(1) + " mm</span>"
+      : '<span class="rm dim">☂️ —</span>';
 
     var a = aq[(d.fxDate || "").slice(5)];
     var detail =
-      '<div class="dt-rain"><span>☂️ 降水量</span>' +
-      '<span class="rl"><i style="width:' + pct + '%"></i></span>' +
-      "<b>" + pr.toFixed(1) + " mm</b></div>" +
       '<div class="dt-grid">' +
+        dg("☂️", "降水量", pr.toFixed(1), "mm") +
         dg("🌤️", "白天天气", icon(d.iconDay) + " " + (d.textDay || "-"), "") +
         dg("🌙", "夜间天气", icon(d.iconNight) + " " + (d.textNight || "-"), "") +
         dg("💧", "湿度", d.humidity, "%") +
@@ -1528,14 +1628,15 @@ function renderDays(ds, aird) {
       "</div>";
 
     return '<div class="day" onclick="toggleDay(this)">' +
-      '<div class="d">' + name + "</div>" +
+      '<div class="d"><span class="dd">' + md + '</span>' +
+        '<span class="dw">' + name + "</span></div>" +
       '<div class="i">' + icon(d.iconDay) + "</div>" +
       '<div class="s">' + esc(sky) + "</div>" +
       '<div class="bar"><span style="left:' + bl.toFixed(1) +
         "%;width:" + bw.toFixed(1) + '%"></span></div>' +
-      '<div class="r"><b>' + tmax + "°</b> / <i>" + tmin + "°</i></div>" +
+      '<div class="r"><span class="t"><i>' + tmin + "°</i> / <b>" + tmax + "°</b></span>" +
+        rain + "</div>" +
       '<span class="arw">▶</span>' +
-      (meta ? '<div class="meta">' + meta + "</div>" : "") +
       '<div class="detail">' + detail + "</div></div>";
   }).join("");
 }
@@ -1547,6 +1648,141 @@ function toggleDay(el) {
   for (var i = 0; i < all.length; i++) all[i].classList.remove("open");
   el.classList.remove("open");     // 不依赖 el 一定在查询结果里
   if (!was) el.classList.add("open");
+}
+
+/* ---------------- 实况四格的小图形 ----------------
+   结构只在首屏建一次，之后每次取数只改属性与 CSS，配 transition：
+   数值变了才会看到指针转、液位升降、风向袋张开的变化。
+   湿度画水滴液位（干燥 / 合适 / 潮湿 换色），风向画指南针（指向来风方向），
+   风力画风向袋（等级越高越趋于水平），气压画半圆表盘（低 / 正常 / 高 分段）。 */
+var DROP = "M16 3.4c4.5 6.3 7.9 10.9 7.9 15.1a7.9 7.9 0 1 1-15.8 0c0-4.2 3.4-8.8 7.9-15.1Z";
+var MIC = null;
+
+function micInit() {
+  if (MIC) return MIC;
+
+  $("humIc").innerHTML =
+    '<svg viewBox="0 0 32 32">' +
+      '<defs><clipPath id="humClip"><path d="' + DROP + '"/></clipPath></defs>' +
+      '<g clip-path="url(#humClip)">' +
+        '<rect id="humLv" x="0" y="0" width="32" height="32" fill="#58a6ff" opacity=".45" ' +
+          'style="transform:translateY(32px);transition:transform .8s cubic-bezier(.25,.8,.3,1),fill .6s"/>' +
+      "</g>" +
+      '<path id="humRim" d="' + DROP + '" fill="none" stroke="#58a6ff" ' +
+        'stroke-width="1.7" opacity=".9" style="transition:stroke .6s"/>' +
+    "</svg>";
+
+  var ticks = "";
+  [0, 90, 180, 270].forEach(function (a) {
+    ticks += '<line x1="16" y1="3.8" x2="16" y2="6.2" stroke="var(--fg2)" ' +
+      'stroke-width="1.2" opacity=".6" transform="rotate(' + a + ' 16 16)"/>';
+  });
+  $("dirIc").innerHTML =
+    '<svg viewBox="0 0 32 32">' +
+      '<circle cx="16" cy="16" r="12.5" fill="none" stroke="var(--fg2)" ' +
+        'stroke-width="1.4" opacity=".5"/>' + ticks +
+      '<g id="dirPtr" style="transform:rotate(0deg);transform-box:view-box;' +
+        'transform-origin:16px 16px;transition:transform .7s cubic-bezier(.3,.9,.3,1)">' +
+        '<path d="M16 5.2 19.1 18 16 16 12.9 18Z" fill="#58a6ff"/>' +
+        '<path d="M16 26.8 19.1 18 16 20 12.9 18Z" fill="var(--fg2)" opacity=".4"/>' +
+      "</g>" +
+      '<circle cx="16" cy="16" r="1.9" fill="var(--bg3)" stroke="#58a6ff" stroke-width="1.2"/>' +
+    "</svg>";
+
+  /* 风向袋用红白条纹：袋形做裁剪区，内部按 5 段交替填色 */
+  $("sclIc").innerHTML =
+    '<svg viewBox="0 0 32 32">' +
+      '<defs><clipPath id="sockClip">' +
+        '<path d="M7 5 27.5 8.4 27.5 15.6 7 9.6Z"/></clipPath></defs>' +
+      '<line x1="7" y1="30" x2="7" y2="5" stroke="var(--fg2)" stroke-width="1.6" ' +
+        'stroke-linecap="round"/>' +
+      '<g id="sclPtr" style="transform:rotate(82deg);transform-box:view-box;' +
+        'transform-origin:7px 5px;transition:transform .8s cubic-bezier(.3,.9,.3,1)">' +
+        '<g clip-path="url(#sockClip)">' +
+          '<rect x="5" y="2" width="4.6" height="16" fill="#d1242f"/>' +
+          '<rect x="9.6" y="2" width="4.5" height="16" fill="#ffffff"/>' +
+          '<rect x="14.1" y="2" width="4.5" height="16" fill="#d1242f"/>' +
+          '<rect x="18.6" y="2" width="4.5" height="16" fill="#ffffff"/>' +
+          '<rect x="23.1" y="2" width="4.9" height="16" fill="#d1242f"/>' +
+        "</g>" +
+        '<path d="M7 5 27.5 8.4 27.5 15.6 7 9.6Z" fill="none" ' +
+          'stroke="rgba(0,0,0,.22)" stroke-width=".9" stroke-linejoin="round"/>' +
+      "</g></svg>";
+
+  $("prsIc").innerHTML =
+    '<svg viewBox="0 0 32 32">' +
+      '<path d="M4 22 A12 12 0 0 1 10 11.6" fill="none" stroke="#58a6ff" ' +
+        'stroke-width="2.4" opacity=".85"/>' +
+      '<path d="M10 11.6 A12 12 0 0 1 22 11.6" fill="none" stroke="#3fb950" ' +
+        'stroke-width="2.4" opacity=".85"/>' +
+      '<path d="M22 11.6 A12 12 0 0 1 28 22" fill="none" stroke="#e07000" ' +
+        'stroke-width="2.4" opacity=".85"/>' +
+      '<g id="prsPtr" style="transform:rotate(0deg);transform-box:view-box;' +
+        'transform-origin:16px 22px;transition:transform .7s cubic-bezier(.3,.9,.3,1)">' +
+        '<line id="prsNeedle" x1="16" y1="22" x2="16" y2="11.5" stroke="#3fb950" ' +
+          'stroke-width="2" stroke-linecap="round" style="transition:stroke .6s"/>' +
+      "</g>" +
+      '<circle id="prsDot" cx="16" cy="22" r="2.1" fill="#3fb950" ' +
+        'style="transition:fill .6s"/>' +
+    "</svg>";
+
+  MIC = {
+    humLv: $("humLv"), humRim: $("humRim"),
+    dirPtr: $("dirPtr"), sclPtr: $("sclPtr"),
+    prsPtr: $("prsPtr"), prsNeedle: $("prsNeedle"), prsDot: $("prsDot")
+  };
+  return MIC;
+}
+
+/* 优先用接口给的 wind360；只有中文风向时按八方位换算 */
+function dirDeg(n) {
+  var d = n.wind360;
+  if (d != null && d !== "" && !isNaN(+d)) return +d;
+  var t = String(n.windDir || "").replace("风", "");
+  var M = { 北: 0, 东北: 45, 东: 90, 东南: 135, 南: 180, 西南: 225, 西: 270, 西北: 315 };
+  return M[t] == null ? null : M[t];
+}
+
+/* 指针走最短路径，避免 350° 到 10° 时反向绕一整圈 */
+function micRot(el, deg) {
+  var prev = el.__deg;
+  if (prev != null) {
+    while (deg - prev > 180) deg -= 360;
+    while (deg - prev < -180) deg += 360;
+  }
+  el.__deg = deg;
+  el.style.transform = "rotate(" + deg.toFixed(1) + "deg)";
+}
+
+/* 四个图形一律「有值才更新」：字段缺失时保持上一次的样子，不回零 */
+function micUpdate(n) {
+  var m = micInit();
+
+  var hv = (n.humidity == null || n.humidity === "" || isNaN(+n.humidity))
+    ? null : Math.max(0, Math.min(100, +n.humidity));
+  if (hv != null) {
+    m.humLv.style.transform = "translateY(" + (32 - hv * 0.32).toFixed(2) + "px)";
+    var hc = hv < 40 ? "#e0a000" : (hv > 70 ? "#58a6ff" : "#3fb950");
+    m.humLv.style.fill = hc;
+    m.humRim.style.stroke = hc;
+  }
+
+  var deg = dirDeg(n);
+  if (deg != null) micRot(m.dirPtr, deg);
+
+  var sn = parseInt(String(n.windScale == null ? "" : n.windScale).replace(/[^\d].*$/, ""), 10);
+  if (!isNaN(sn)) {
+    sn = Math.max(0, Math.min(12, sn));
+    micRot(m.sclPtr, 82 - sn * 6.8);
+  }
+
+  var pv = (n.pressure == null || n.pressure === "" || isNaN(+n.pressure)) ? null : +n.pressure;
+  if (pv != null) {
+    micRot(m.prsPtr, Math.max(-80, Math.min(80, (pv - 1010) / 30 * 80)));
+    var pc = pv < 1000 ? "#58a6ff" : (pv > 1020 ? "#e07000" : "#3fb950");
+    m.prsNeedle.style.stroke = pc;
+    m.prsDot.style.fill = pc;
+  }
 }
 
 /* ---------------- 主渲染 ---------------- */
@@ -1574,6 +1810,7 @@ function render(w) {
   $("wind").textContent = n.windDir || "—";
   $("scale").textContent = n.windScale ? n.windScale + " 级" : "—";
   $("press").textContent = n.pressure ? n.pressure : "—";
+  micUpdate(n);
 
   /* 预警 */
   renderWarn(normAlerts(w.warning));
@@ -1635,8 +1872,11 @@ function render(w) {
   /* 生活指数 */
   var ix = (w.indices && w.indices.daily) || [];
   $("idx").innerHTML = ix.map(function (x) {
-    return '<div class="it"><b>' + esc(x.name) + '</b><span style="color:' +
-      idxColor(x.level) + '">' + esc(x.category) + "</span>" +
+    var c = idxColor(x.level);
+    return '<div class="it" style="border-left-color:' + c + '">' +
+      '<div class="h"><span class="ico" style="color:' + c + '">' + idxIcon(x.type) + "</span>" +
+      "<b>" + esc(x.name) + "</b>" +
+      '<span class="lv" style="color:' + c + '">' + esc(x.category) + "</span></div>" +
       (x.text ? "<p>" + esc(x.text) + "</p>" : "") + "</div>";
   }).join("") || MR.empty("无数据");
 

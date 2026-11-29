@@ -24,6 +24,7 @@
   /* 不设 flex:1，否则这一组会撑满卡片宽度，主温区永远没法真正居中 */
   .wxnow .wxside{min-width:0}
   .wxnow .wxside .txt{font-size:16px;font-weight:600}
+  .wxnow .wxside .txt .ic{font-size:19px;margin-right:5px;vertical-align:-2px}
   .wxnow .wxside .feels{font-size:12px;color:var(--fg2);margin-top:2px}
   .wxnow .wxgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
   .wxnow .wgm{background:var(--bg);border:1px solid var(--line);border-radius:10px;
@@ -42,10 +43,24 @@
   .wxnow .wxmore{display:block;text-align:center;font-size:11.5px;color:var(--fg2);
     border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
   .wxnow:hover .wxmore{color:var(--acc)}
+  /* 污染物 6 项：宽屏一行排开，窄屏 3 列两行，避免最后一项单独落行 */
+  #wxnow .poll{grid-template-columns:repeat(6,minmax(0,1fr))}
+  @media (max-width:520px){
+    #wxnow .poll{grid-template-columns:repeat(3,minmax(0,1fr))}
+  }
   /* 窄屏四格会挤到放不下「1013hPa」这类值，改成两行两列 */
   @media (max-width:520px){
     .wxnow .wxgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
+
+  /* API 状态：固定一行横排，窄屏改为横向滚动而不换行 */
+  .apibar{display:flex;gap:8px;overflow-x:auto;padding:1px 0 3px}
+  .api1{flex:1 1 0;min-width:96px;background:var(--bg2);border:1px solid var(--line);
+    border-radius:10px;padding:8px 10px}
+  .api1 .p{font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;color:var(--fg);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .api1 .s{display:flex;align-items:center;gap:5px;margin-top:5px;
+    font-size:10.5px;color:var(--fg2);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -66,6 +81,11 @@
   <section style="margin-top:26px">
     <h2 style="font-size:13px;font-weight:600;color:var(--fg2);letter-spacing:1px;margin:0 0 10px">服务状态</h2>
     <div class="sts" id="svc"></div>
+  </section>
+
+  <section style="margin-top:22px">
+    <h2 style="font-size:13px;font-weight:600;color:var(--fg2);letter-spacing:1px;margin:0 0 10px">API 状态</h2>
+    <div class="apibar" id="apibar"></div>
   </section>
 
   <p class="foot">
@@ -135,6 +155,33 @@ function renderSvc() {
   ].join("");
 }
 
+/* ---------- API 状态 ----------
+   状态由首屏那一次 /api/health 推导，不为每个接口单独发请求：
+   板子是单线程 HTTP 服务、可用连接有限，首页不因监控再开连接。
+   k 表示依赖面：web 为本机 HTTP 服务，router 为路由器 CGI。 */
+var APIS = [
+  { p: "/api/health", k: "web" },
+  { p: "/api/weather", k: "router" },
+  { p: "/api/channels", k: "router" },
+  { p: "/api/watch", k: "web" },
+  { p: "/api/info", k: "web" },
+  { p: "/api/ntp", k: "web" }
+];
+
+function renderApis() {
+  var h = MR.device || {};
+  var live = h.ok === 1 || h.ok === true;
+  var rok = h.router_ok !== false;
+  MR.$("apibar").innerHTML = APIS.map(function (a) {
+    var good = a.k === "router" ? rok : live;
+    var txt = a.k === "router" ? (good ? "路由器可达" : "路由器不可达")
+                               : (good ? "在线" : "离线");
+    return '<div class="api1"><div class="p">' + a.p + "</div>" +
+      '<div class="s"><span class="dot ' + (good ? "on" : "err") + '"></span>' +
+      MR.esc(txt) + "</div></div>";
+  }).join("");
+}
+
 /* ---------- 天气实况卡片 ---------- */
 function aqiColor(a) {
   if (a <= 50) return "#3fb950";
@@ -144,6 +191,27 @@ function aqiColor(a) {
   if (a <= 300) return "#8b2f8b";
   return "#6e1b1b";
 }
+
+/* 和风天气代码 → 图标。首页只用得上实况那个，收常用码即可，
+   未收录的按 ❔ 兜底；完整表在 weather.html。 */
+var WX_ICON = {
+  "100": "☀️", "101": "⛅", "102": "⛅", "103": "⛅", "104": "☁️",
+  "150": "🌙", "151": "🌙", "152": "🌙", "153": "🌙",
+  "300": "🌦", "301": "🌦", "302": "⛈", "303": "⛈", "304": "⛈",
+  "305": "🌧", "306": "🌧", "307": "🌧", "308": "🌧", "309": "🌧",
+  "310": "🌧", "311": "🌧", "312": "🌧", "313": "🌧", "314": "🌧",
+  "315": "🌧", "316": "🌧", "317": "🌧", "318": "🌧", "399": "🌧",
+  "400": "🌨", "401": "🌨", "402": "❄️", "403": "❄️", "404": "🌨",
+  "405": "🌨", "406": "🌨", "407": "🌨", "499": "❄️",
+  "500": "🌫", "501": "🌫", "502": "😷", "503": "😷", "504": "😷",
+  "507": "🌫", "508": "🌫", "509": "🌫", "510": "🌫", "511": "🌫",
+  "512": "🌫", "513": "🌫", "514": "🌫", "515": "🌫",
+  "900": "🌡", "901": "🥶", "999": "❔"
+};
+function wxIcon(c) { return WX_ICON[String(c || "")] || "❔"; }
+
+/* 污染物代码 → 简称，和风给的是 pm2p5 / pm10 / no2 / so2 / co / o3 */
+var POLL_NAME = { pm2p5: "PM2.5", pm10: "PM10", no2: "NO₂", so2: "SO₂", co: "CO", o3: "O₃" };
 function pickAqi(w) {
   var air = w.air || {};
   if (air.indexes && air.indexes.length) {
@@ -181,14 +249,31 @@ function renderWx(w) {
       '</div><div class="sub">实况 · 24 小时 · 7 天 · 空气详情见天气页</div></div></div>';
   }
 
+  /* 污染物小卡片：数据就在同一份 /api/weather 里，不额外请求。
+     左边色条取该项子指数等级，和国标色一致。 */
+  var poll = ((w.air && w.air.pollutants) || []).filter(function (p) {
+    return p.concentration && p.concentration.value != null;
+  });
+  var pollHtml = poll.length ? '<div class="poll">' + poll.map(function (p) {
+    var cv = +p.concentration.value;
+    var un = p.concentration.unit || "";
+    var si = (p.subIndexes || [])[0];
+    var pc = si && si.aqi != null ? aqiColor(+si.aqi) : "transparent";
+    return '<div class="p" style="border-left-color:' + pc + '">' +
+      '<div class="n">' + MR.esc(POLL_NAME[p.code] || p.name || p.code) + "</div>" +
+      '<div class="v">' + (Math.round(cv * 10) / 10) + "</div>" +
+      '<div class="u">' + MR.esc(un) + "</div></div>";
+  }).join("") + "</div>" : "";
+
   el.innerHTML =
     '<div class="wxhd"><b>天气实况</b><span class="loc">' + MR.esc(loc) + "</span></div>" +
     '<div class="wxmain"><div class="wxtemp">' + MR.esc(n.temp) + "<i>°C</i></div>" +
-    '<div class="wxside"><div class="txt">' + MR.esc(n.text || "—") + "</div>" +
+    '<div class="wxside"><div class="txt"><span class="ic">' + wxIcon(n.icon) + "</span>" +
+    MR.esc(n.text || "—") + "</div>" +
     (n.feelsLike != null ? '<div class="feels">体感 ' + MR.esc(n.feelsLike) + "°</div>" : "") +
     "</div></div>" +
     '<div class="wxgrid">' + grid + "</div>" +
-    aqiHtml +
+    aqiHtml + pollHtml +
     '<span class="wxmore">查看 24 小时 / 7 天预报 ›</span>';
   el.style.display = "block";
 }
@@ -221,6 +306,7 @@ MR.api("/api/health").then(function (h) {
   }
   svcData = { svc: h.svc || {} };
   renderSvc();
+  renderApis();
   return MR.api("/api/weather").catch(function () { return null; });
 }).then(function (wx) {
   /* 取不到就保持隐藏，不显示占位卡片 */
