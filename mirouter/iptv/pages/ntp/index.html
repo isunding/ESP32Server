@@ -464,6 +464,18 @@ function saveIv(){
 
 load();
 setInterval(load, 5000);
+
+/* 页内示例地址跟随当前访问地址：换 LAN 网段后无需再改页面 */
+(function () {
+  var h = location.hostname;
+  if (!h || h === '10.0.0.1') return;
+  var els = document.querySelectorAll('.tag');
+  for (var i = 0; i < els.length; i++) {
+    if (els[i].textContent.indexOf('10.0.0.1') >= 0) {
+      els[i].textContent = els[i].textContent.replace(/10\.0\.0\.1/g, h);
+    }
+  }
+})();
 </script>
 </body>
 </html>
