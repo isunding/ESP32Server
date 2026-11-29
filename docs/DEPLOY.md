@@ -294,7 +294,14 @@ python esp32-s3/scripts/ota.py                 # 推送整套并重启
 python esp32-s3/scripts/ota.py --dry-run       # 只列清单
 python esp32-s3/scripts/ota.py --only www/index.html www/index.html.gz
 python esp32-s3/scripts/ota.py --no-reboot     # 传完不重启
+
+python esp32-s3/scripts/upgrade.py             # 依次升级多块板
+python esp32-s3/scripts/upgrade.py 10.0.0.216  # 只升级指定地址
 ```
+
+`upgrade.py` 先构建页面，再按脚本内的默认列表（`10.0.0.100`、`10.0.0.216`）逐台调用
+`ota.py`，单台失败不影响其余目标，结束时汇总并以返回码表示结果。根目录的
+`upgrade.bat` 是同一命令的 Windows 入口，不带参数时执行完暂停。
 
 默认目标为 `10.0.0.100`，可用 `--host` 或环境变量 `ESP32_HOST` 覆盖。
 脚本逐个文件 `PUT /api/ota?path=<路径>&crc=<crc32>`，每个文件重试 3 次；

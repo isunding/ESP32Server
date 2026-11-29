@@ -301,7 +301,15 @@ python esp32-s3/scripts/ota.py                 # push everything, then reboot
 python esp32-s3/scripts/ota.py --dry-run       # list the plan only
 python esp32-s3/scripts/ota.py --only www/index.html www/index.html.gz
 python esp32-s3/scripts/ota.py --no-reboot     # upload without rebooting
+
+python esp32-s3/scripts/upgrade.py             # upgrade several boards in turn
+python esp32-s3/scripts/upgrade.py 10.0.0.216  # upgrade one address only
 ```
+
+`upgrade.py` builds the pages first, then calls `ota.py` for each entry of its board list
+(`10.0.0.100`, `10.0.0.216`). A failure on one board does not stop the others; it prints a
+summary and sets the exit code. `upgrade.bat` in the repository root is the Windows entry for
+the same command and pauses when run without arguments.
 
 The default target is `10.0.0.100`; override it with `--host` or `ESP32_HOST`. The script sends
 one file at a time with `PUT /api/ota?path=<path>&crc=<crc32>` and retries each file three
