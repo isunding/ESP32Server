@@ -86,9 +86,13 @@ keepalive() {
 epg_tick() {
   read -r EPG_NOW _ 2>/dev/null < /proc/uptime
   EPG_NOW=${EPG_NOW%.*}
+  # 节流标记在 /tmp, 重启即失。标记缺失(首次)或内容不可解析时立即执行一次,
+  # 之后按 300 秒节流。开机早期 uptime 很小, 故不能用"距 0 是否满 300 秒"判断。
   read -r EPG_LAST 2>/dev/null < /tmp/iptv/epg.up
-  case "$EPG_LAST" in ''|*[!0-9]*) EPG_LAST=0 ;; esac
-  [ $((EPG_NOW - EPG_LAST)) -ge 300 ] || return 0
+  case "$EPG_LAST" in
+    ''|*[!0-9]*) ;;
+    *) [ $((EPG_NOW - EPG_LAST)) -ge 300 ] || return 0 ;;
+  esac
   "$BASE/iptv" epg >/dev/null 2>&1
   printf '%s\n' "$EPG_NOW" > /tmp/iptv/epg.up 2>/dev/null
 }
