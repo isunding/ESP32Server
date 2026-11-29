@@ -126,7 +126,7 @@ header a{color:var(--acc);text-decoration:none;font-size:14px}
 .hour .p b{display:block;font-weight:600;color:#58a6ff;height:13px}
 
 /* 7 天 */
-.day{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.day{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
 .day:last-child{border-bottom:0}
 /* 左侧列两行：短日期在上，星期在下 */
 .day .d{width:56px;display:flex;flex-direction:column;line-height:1.22}
@@ -166,7 +166,7 @@ header a{color:var(--acc);text-decoration:none;font-size:14px}
 /* 窄屏：一行塞了六列，天气文字只剩几十像素。加大行高、收起温度区间条与
    箭头，把宽度让给文字，允许折成两行。 */
 @media(max-width:520px){
-  .day{gap:6px;padding:11px 0}
+  .day{gap:6px;padding:14px 0}
   .day .d{width:40px;line-height:1.3}
   .day .d .dd{font-size:11px}
   .day .d .dw{font-size:13.5px}
@@ -1231,12 +1231,6 @@ function render(d){
   var ds = (d.daily && d.daily.daily) || [];
   var lo = 99, hi = -99;
   ds.forEach(function(x){ var a=+x.tempMin, b=+x.tempMax; if(a<lo)lo=a; if(b>hi)hi=b; });
-  // 哪天有降水（用于凸显）
-  var anyRain = false;
-  ds.forEach(function(x){
-    if (+(x.precip || 0) > 0) anyRain = true;
-  });
-
   function uvLevel(uv){
     var v = +(uv || 0);
     if (!v) return { t: '\u65e0', c: '' };
@@ -1263,9 +1257,10 @@ function render(d){
     if (x.textNight && x.textNight !== x.textDay) sky += '\u8f6c' + x.textNight;
 
     var pr = +(x.precip || 0);
+    /* \u53ea\u5728\u4e0b\u96e8\u7684\u5929\u663e\u793a\u4f1e\u4e0e\u96e8\u91cf\uff1b\u65e0\u96e8\u5c31\u6574\u884c\u7559\u767d */
     var rain = pr > 0
       ? '<span class="rm">\u2602\ufe0f ' + pr.toFixed(1) + ' mm</span>'
-      : (anyRain ? '<span class="rm dim">\u2602\ufe0f \u2014</span>' : '');
+      : '';
 
     // \u5c55\u5f00\u8be6\u60c5
     var uv = uvLevel(x.uvIndex);

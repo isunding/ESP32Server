@@ -56,7 +56,7 @@
   .warn-item .wc{flex:1;min-width:0}
 
   /* 7 天列表：温度区间条 + 点击展开日详情 */
-  #days .day{flex-wrap:wrap;cursor:pointer;user-select:none;
+  #days .day{flex-wrap:wrap;cursor:pointer;user-select:none;padding:12px 0;
     transition:background .15s;border-radius:9px}
   #days .day:hover{background:var(--bg3)}
   #days .day.open{background:var(--bg3)}
@@ -64,7 +64,7 @@
   #days .day .bar{width:76px;height:5px;border-radius:3px;background:var(--bg3);
     position:relative;flex:0 0 auto;overflow:hidden}
   #days .day .bar span{position:absolute;height:100%;border-radius:3px;
-    background:linear-gradient(90deg,var(--cold),var(--warm))}
+    background:linear-gradient(90deg,#58a6ff,#ffb454)}
   #days .day .arw{font-size:10px;color:var(--fg2);opacity:.5;
     transition:transform .2s;margin-left:2px}
   #days .day.open .arw{transform:rotate(90deg)}
@@ -75,6 +75,10 @@
   /* 右侧列两行：温度在上，降水量在下 */
   #days .day .r{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}
   #days .day .r .t{font-size:13.5px;white-space:nowrap}
+  /* 温度与区间条固定用同一组色，不跟主题的 --warm/--cold 走：
+     两板主题的冷暖色深浅不同（浅色皮肤偏深），固定后两台显示一致 */
+  #days .day .r .t b{color:#ffb454}
+  #days .day .r .t i{color:#58a6ff;font-style:normal}
   #days .day .r .rm{font-size:11px;color:#58a6ff;white-space:nowrap;
     font-variant-numeric:tabular-nums}
   #days .day .r .rm.dim{color:var(--fg2);opacity:.55}
@@ -95,7 +99,7 @@
   @media (max-width:520px){
     /* 手机上一行塞了六列，天气文字只剩几十像素。这里加大行高、
        收起温度区间条，把宽度让给文字，允许折成两行。 */
-    #days .day{gap:6px;padding:11px 0;align-items:center}
+    #days .day{gap:6px;padding:14px 0;align-items:center}
     #days .day .d{width:40px;line-height:1.3}
     #days .day .d .dd{font-size:11px}
     #days .day .d .dw{font-size:13.5px}
@@ -1014,9 +1018,10 @@ function renderDays(ds, aird) {
     if (d.textNight && d.textNight !== d.textDay) sky += "转" + d.textNight;
 
     var pr = +(d.precip || 0);
+    /* 只在下雨的天显示伞与雨量；无雨就整行留白 */
     var rain = pr > 0
       ? '<span class="rm">☂️ ' + pr.toFixed(1) + " mm</span>"
-      : '<span class="rm dim">☂️ —</span>';
+      : "";
 
     var a = aq[(d.fxDate || "").slice(5)];
     var detail =
