@@ -280,4 +280,9 @@ fi
 # 不跟随每分钟的保活节奏, 避免重复生成与写闪存。
 [ -s "$BASE/www/iptv/iptv-r2h.m3u" ] || "$BASE/iptv" build >/dev/null 2>&1
 
+# 节目单切片: 上游每天凌晨才补出当天节目, 每天一次的全量 build 跟不上。
+# 这里每分钟调一次, 是否真的重建由切片自己的 TTL（1 小时）与跨天判断决定,
+# 多数分钟只做两次 md5 比对, 不写闪存。
+"$BASE/iptv" epg >/dev/null 2>&1
+
 exit 0

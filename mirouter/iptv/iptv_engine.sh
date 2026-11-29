@@ -6,6 +6,7 @@
 #    iptv cgi               由 uhttpd 调用
 #    iptv runjob <m> <s>    后台任务入口
 #    iptv build             生成 m3u / txt
+#    iptv epg               只重建节目单切片（按内部 TTL 与跨天判断）
 #    iptv stop              停止当前任务
 #    iptv status            状态
 # ============================================================================
@@ -53,7 +54,9 @@ RTSP_TMPL=""
 CATCHUP_DAYS=7
 # --- EPG 切片: 把节目单按频道拆成小文件, 供网页直接取 ---
 EPG_SLICE_ENABLE=1
-EPG_SLICE_TTL=21600
+# 上游每天凌晨才补出当天节目, TTL 决定这份切片最晚滞后多久被发现。
+# 每小时重建一次: 下载 1.3MB + 扫 13 万行, 在路由器上是十几秒的开销。
+EPG_SLICE_TTL=3600
 
 [ -f "$CONF" ] && . "$CONF"
 
@@ -516,9 +519,12 @@ build_epg_slices() {
   # 频道库变化或超过 TTL 才重建。build 由 cron 每分钟调用一次,
   # 绝大多数情况下这里只做两次读取就返回, 不产生网络与解压开销。
   dbmd5=$(md5sum "$DB" 2>/dev/null | cut -d' ' -f1)
+  today=$(date +%Y%m%d 2>/dev/null)
   if [ -f "$stamp" ] && [ -d "$out_dir" ]; then
-    read -r lts ldb llen < "$stamp" 2>/dev/null
-    if [ -n "$lts" ] && [ "$ldb" = "$dbmd5" ] && [ $((now - lts)) -lt "$EPG_SLICE_TTL" ]; then
+    read -r lts ldb lmd lday < "$stamp" 2>/dev/null
+    # 跨天必须重建: 上游在凌晨才补出当天节目, 只按 TTL 等会整天停在昨天的切片。
+    if [ -n "$lts" ] && [ "$ldb" = "$dbmd5" ] && [ "$lday" = "$today" ] && \
+       [ $((now - lts)) -lt "$EPG_SLICE_TTL" ]; then
       return 0
     fi
   fi
@@ -552,11 +558,12 @@ build_epg_slices() {
   fi
   [ "$got" = "1" ] || { rm -rf "$lock"; return 0; }
 
-  # EPG 大小没变、频道库也没变, 说明节目单没更新: 只刷新时间戳,
-  # 省掉解压与逐条扫描的十几秒。上游节目单通常一天才更新一次。
-  cur_len=$(wc -c < "$dl" 2>/dev/null | tr -d ' ')
-  if [ -n "$cur_len" ] && [ "$cur_len" = "$llen" ] && [ "$ldb" = "$dbmd5" ] && [ -d "$out_dir" ]; then
-    printf '%s %s %s\n' "$now" "$dbmd5" "$cur_len" > "$stamp" 2>/dev/null
+  # 节目单内容没变、频道库也没变: 只刷新时间戳, 省掉解压与逐条扫描的十几秒。
+  # 比对用压缩包的 md5 而不是字节数: 上游是滚动 7 天窗口, 每天新增一天同时
+  # 丢掉最早一天, 压缩后大小可能恰好相同, 用大小判断会一直以为没更新。
+  cur_md5=$(md5sum "$dl" 2>/dev/null | cut -d' ' -f1)
+  if [ -n "$cur_md5" ] && [ "$cur_md5" = "$lmd" ] && [ "$ldb" = "$dbmd5" ] && [ -d "$out_dir" ]; then
+    printf '%s %s %s %s\n' "$now" "$dbmd5" "$cur_md5" "$today" > "$stamp" 2>/dev/null
     rm -f "$dl" 2>/dev/null
     rm -rf "$lock" 2>/dev/null
     return 0
@@ -567,7 +574,9 @@ build_epg_slices() {
     | sort -u > "$TMP/epg.ids"
   [ -s "$TMP/epg.ids" ] || { rm -rf "$lock"; return 0; }
 
-  lo=$(date -d "@$((now - 86400))" +%Y%m%d%H%M%S 2>/dev/null)
+  # 时间窗从昨天 00:00（北京时间）起: 回看的「昨天」要覆盖全天,
+  # 用 now-86400 会把昨天上午的节目一起裁掉。28800 为 UTC+8 偏移秒数。
+  lo=$(date -d "@$(( (now + 28800) / 86400 * 86400 - 28800 - 86400 ))" +%Y%m%d%H%M%S 2>/dev/null)
   hi=$(date -d "@$((now + 172800))" +%Y%m%d%H%M%S 2>/dev/null)
   case "$lo$hi" in ''|*[!0-9]*) rm -rf "$lock"; return 0 ;; esac
 
@@ -642,7 +651,7 @@ build_epg_slices() {
   if [ -d "$work" ] && [ -n "$(ls -A "$work" 2>/dev/null)" ]; then
     rm -rf "$out_dir" 2>/dev/null
     mv "$work" "$out_dir" 2>/dev/null
-    printf '%s %s %s\n' "$now" "$dbmd5" "$cur_len" > "$stamp" 2>/dev/null
+    printf '%s %s %s %s\n' "$now" "$dbmd5" "$cur_md5" "$today" > "$stamp" 2>/dev/null
   fi
 
   rm -f "$dl" "$TMP/epg.tsv" "$TMP/epg.sorted" 2>/dev/null
@@ -1397,6 +1406,7 @@ case "$1" in
   cgi)      cgi ;;
   runjob)   run_job "$2" "$3" ;;
   build)    build_playlists ;;
+  epg)      build_epg_slices ;;
   epgmap)
     # 映射已在电脑上算好并写入数据库第 11/12 列, 这里只重建播放列表
     build_playlists
@@ -1443,7 +1453,7 @@ case "$1" in
     echo "running=$r mode=$(cat "$RUN/mode" 2>/dev/null) total=$(cat "$RUN/total" 2>/dev/null) done=$(task_progress) found=$(task_found_count)"
     ;;
   *)
-    echo "usage: iptv {cgi|runjob <mode> <scope>|build|stop|status}" >&2
+    echo "usage: iptv {cgi|runjob <mode> <scope>|build|epg|stop|status}" >&2
     exit 1
     ;;
 esac
