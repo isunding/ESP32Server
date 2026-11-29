@@ -169,6 +169,12 @@ footer .copyright a:hover{text-decoration:underline}
       <span><button onclick="cp('u3')">复制</button> <a id="a3" href="#" target="_blank">打开</a></span></div>
     <div class="link"><span class="u" id="u4"></span>
       <span><button onclick="cp('u4')">复制</button> <a id="a4" href="#" target="_blank">打开</a></span></div>
+    <div class="link"><span class="u" id="u5"></span>
+      <span><button onclick="cp('u5')">复制</button> <a id="a5" href="#" target="_blank">打开</a></span></div>
+    <div class="link"><span class="u" id="u6"></span>
+      <span><button onclick="cp('u6')">复制</button> <a id="a6" href="#" target="_blank">打开</a></span></div>
+    <div class="link"><span class="u" id="u7"></span>
+      <span><button onclick="cp('u7')">复制</button> <a id="a7" href="#" target="_blank">打开</a></span></div>
   </div>
 </section>
 
@@ -259,7 +265,10 @@ var subs = [
   ['u1','a1', ORIGIN + '/iptv/iptv-r2h.m3u'],
   ['u2','a2', ORIGIN + '/iptv/iptv.m3u'],
   ['u3','a3', ORIGIN + '/iptv/iptv-rtp.m3u'],
-  ['u4','a4', ORIGIN + '/iptv/iptv.txt']
+  ['u4','a4', ORIGIN + '/iptv/iptv-kodi.m3u'],
+  ['u5','a5', ORIGIN + '/iptv/iptv-tvbox.m3u'],
+  ['u6','a6', ORIGIN + '/iptv/iptv-iptvpro.m3u'],
+  ['u7','a7', ORIGIN + '/iptv/iptv.txt']
 ];
 subs.forEach(function (s) {
   document.getElementById(s[0]).textContent = s[2];

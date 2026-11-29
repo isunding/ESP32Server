@@ -17,6 +17,8 @@
 ## 2026-11-29
 
 ### 新增
+- 控制台首页列出全部 7 个订阅地址。此前只列 4 个（`iptv-r2h` / `iptv` / `iptv-rtp` / `iptv.txt`），
+  Kodi、TVBox、IPTV Pro 三份需自行拼路径
 - 板端 `wifi` 配置增加 `ip` / `mask` / `gw` / `dns`：填写 `ip` 时在关联 WiFi 前写入静态地址，
   不再发起 DHCP 请求；留空保持 DHCP。同一局域网内多台设备可各配不同地址。
   字段说明见 `docs/CONFIG.md`
