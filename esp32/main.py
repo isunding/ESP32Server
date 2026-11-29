@@ -113,7 +113,7 @@ DEFAULT_CFG = {
         "gw": "",
         "dns": "",
         "ap_ssid": "ESP32-Setup",
-        "ap_pass": "esp32setup123",
+        "ap_pass": "12345678",
     },
     "router": {"host": "10.0.0.1", "port": 80, "r2h_port": 5140, "udpxy_port": 12123},
     "ntp": {
@@ -1056,8 +1056,8 @@ class App:
         if not self.cfg["wifi"]["ssid"]:
             print("[wifi] 未配置，直接进配置模式")
             self.net.start_ap()
-        elif not self.net.connect(20):
-            print("[wifi] 连接失败，开热点等配置")
+        elif not self.net.connect(60):
+            print("[wifi] 连接失败（等待 60 秒），开热点等配置")
             self.net.start_ap()
         else:
             print("[wifi] ok:", self.net.ip())
@@ -1117,7 +1117,11 @@ class App:
                 self.t_wifi = now
                 if not self.net.is_up() and self.cfg["wifi"]["ssid"]:
                     print("[wifi] 掉线，重连")
-                    self.net.reconnect()
+                    if self.net.reconnect():
+                        # 连上后必须关热点：AP 一直开着时 ip() 先返回 192.168.4.1，
+                        # 页面与接口都报热点地址，看起来就是「WiFi 回来了却没联网」。
+                        self.net.stop_ap()
+                        print("[wifi] 已恢复:", self.net.ip())
 
             # 时间同步：开机先对一次，之后按 sync_ms 周期；失败 60 秒后重试
             ntp_ms = self.cfg["ntp"].get("sync_ms", 1800000)

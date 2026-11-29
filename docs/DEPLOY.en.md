@@ -145,7 +145,7 @@ When `wifi.ssid` is empty in `config.json`, or the WiFi join fails, the device s
 | Item | Value |
 |---|---|
 | SSID | `ESP32-Setup` |
-| Password | `esp32setup123` |
+| Password | `12345678` |
 | Config page | `http://192.168.4.1` |
 
 Join the AP, open the config page, enter WiFi and router addresses, and the device restarts

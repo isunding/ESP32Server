@@ -141,7 +141,7 @@ mpremote connect COM3 exec "import machine; machine.reset()"
 | 项 | 值 |
 |---|---|
 | SSID | `ESP32-Setup` |
-| 密码 | `esp32setup123` |
+| 密码 | `12345678` |
 | 配置页 | `http://192.168.4.1` |
 
 连接热点后打开配置页，填写 WiFi 与路由器地址，保存后自动重启。

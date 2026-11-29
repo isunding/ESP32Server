@@ -11,7 +11,7 @@ import gc
 
 class Net:
     def __init__(self, ssid, password, hostname="server",
-                 ap_ssid="ESP32-Setup", ap_pass="esp32setup123",
+                 ap_ssid="ESP32-Setup", ap_pass="12345678",
                  ip="", mask="255.255.255.0", gw="", dns=""):
         self.ssid = ssid
         self.password = password

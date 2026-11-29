@@ -43,7 +43,7 @@ as "unchanged" and keeps the current value.
     "gw": "",                       // gateway, also used as DNS when dns is empty
     "dns": "",
     "ap_ssid": "ESP32-Setup",       // setup AP name
-    "ap_pass": "esp32setup123"      // setup AP password, 8+ characters
+    "ap_pass": "12345678"      // setup AP password, 8+ characters
   },
 
   "router": {
@@ -249,7 +249,7 @@ to the device.
 | Item | Recommendation |
 |---|---|
 | WiFi password | Stored in plain text on flash; do not deploy on an untrusted network segment |
-| Setup AP password | Defaults to `esp32setup123`; change it after initial setup |
+| Setup AP password | Defaults to `12345678`; change it after initial setup |
 | Transport | No HTTPS; never expose to the internet |
 | Config API | No authentication, LAN use only |
 | Third-party keys | Kept on the router, never on the MCU |
