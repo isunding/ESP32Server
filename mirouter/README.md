@@ -82,15 +82,14 @@ scp mirouter/bin/* root@10.0.0.1:/data/iptv/bin/
 ssh root@10.0.0.1 'chmod 755 /data/iptv/bin/udpxy /data/iptv/bin/rtp2httpd; sh /data/iptv/start.sh'
 ```
 
-启动保活脚本有两份，逻辑相同，接入方式不同：
+启动保活脚本只有一份 `start.sh`，接入方式由 `/etc/iptv/config.sh` 的 `IPTV_LINK` 决定：
 
-| 文件 | IPTV 接入 | 交换机 VLAN |
+| IPTV_LINK | 接入 | 交换机 VLAN |
 |---|---|---|
-| `start.sh` | 光猫 trunk 接 LAN2 | 下发 VLAN 43 = `2t 6t` |
-| `start.wan.sh` | IPTV 复用 WAN 口 | 不写交换机，VLAN 43 由 WAN 侧打 tag |
+| `lan2`（缺省） | 光猫 trunk 接 LAN2 | 下发 VLAN 43 = `2t 6t` |
+| `wan` | IPTV 复用 WAN 口 | 不写交换机，VLAN 43 由 WAN 侧打 tag |
 
-`start.wan.sh` 部署到 `/data/iptv/start.wan.sh`，crontab 指向该文件；它不覆盖 `start.sh`，
-两者不同时由 cron 调用。接口名与地址取自 `/etc/iptv/config.sh` 的 `IFACE` / `IPTV_ADDR`。
+接口名与组播地址取自同一文件的 `IFACE` / `IPTV_ADDR`，缺省 `eth1.43` / `192.168.43.3`。
 
 自检：
 

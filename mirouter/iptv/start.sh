@@ -1,6 +1,11 @@
 #!/bin/sh
 # IPTV 服务启动/保活 — 可重复执行
 #
+# 接入方式由 /etc/iptv/config.sh 的 IPTV_LINK 决定：
+#   lan2  光猫 trunk 接 LAN2，本脚本下发交换机 VLAN 43 = "2t 6t"（缺省）
+#   wan   IPTV 复用 WAN 口，交换机不动，VLAN 43 由 WAN 侧打 tag
+# 接口名与组播地址同样取自 config.sh 的 IFACE / IPTV_ADDR。
+#
 # 本脚本由 cron 每分钟执行一次, 因此这里只做两件事:
 #   1) 服务保活与接口自愈, 每条都带"已是目标状态就直接跳过"的判断;
 #   2) 内容没变就不写盘, 不留定时任务式的重复下发。
@@ -11,6 +16,20 @@ CONF=/etc/nginx/miwifi-webinitrd.conf
 NGMARK='# iptv-routes v1'
 
 mkdir -p /etc/iptv "$BASE/www/iptv" /var/run/iptv /tmp/iptv 2>/dev/null
+
+# ---------------------------------------------------------------- 接入方式
+# lan2: 光猫 trunk 接 LAN2, 由本脚本下发交换机 VLAN 43。
+# wan:  IPTV 复用 WAN 口, 交换机不动, VLAN 43 由 WAN 侧承载。
+# 缺省 lan2, 与既有部署一致; 换机只改 config.sh, 不改本脚本。
+cfgval() {
+  sed -n "s/^$1=['\"]*\([^'\"]*\)['\"]*$/\1/p" /etc/iptv/config.sh 2>/dev/null | head -n1
+}
+IPTV_LINK=$(cfgval IPTV_LINK)
+[ -n "$IPTV_LINK" ] || IPTV_LINK='lan2'
+IPTV_IFACE=$(cfgval IFACE)
+[ -n "$IPTV_IFACE" ] || IPTV_IFACE='eth1.43'
+IPTV_ADDR=$(cfgval IPTV_ADDR)
+[ -n "$IPTV_ADDR" ] || IPTV_ADDR='192.168.43.3'
 
 # ---------------------------------------------------------------- 配置与频道库
 # 配置放在 /etc/iptv (ramfs)。内容没变就不再覆写。
@@ -43,6 +62,10 @@ if [ -n "$dbm" ]; then
 fi
 
 # ---------------------------------------------------------------- 交换机 VLAN
+# 只在 IPTV_LINK=lan2 时执行。IPTV_LINK=wan 完全不碰交换机:
+# WAN 口的 VLAN 43 tag 由部署时一次性配置, 不放在每分钟的保活脚本里。
+if [ "$IPTV_LINK" = 'lan2' ]; then
+
 # 安全约定: 本段每次都必须独立读取当前状态再判断, 不复用缓存。
 # VLAN 43 只允许 "2t 6t" (LAN2 tagged + CPU tagged); 一旦把 LAN3 带进来,
 # 就会与光猫/机顶盒形成环路, 导致整网被封。端口串是固定字面量, 不做任何拼接,
@@ -64,23 +87,27 @@ if ! swconfig dev switch1 show 2>/dev/null | grep -A2 '^VLAN 43' | grep -q 'port
   swconfig dev switch1 set apply
 fi
 
+fi
+
 # ---------------------------------------------------------------- IPTV 接口
+# 接口名与地址都取自 config.sh (IFACE / IPTV_ADDR), 父接口与 VLAN id 从接口名拆出:
+# eth1.43 或 eth0.43 都可以, 不再写死。
 # 清理旧接口: 只在真的存在时才下发, 否则每分钟三次无效 ip 调用
 for l in eth1.46 eth0.45 eth1.45; do
   [ -e "/sys/class/net/$l" ] && ip link del "$l" 2>/dev/null
 done
 
-if [ ! -e /sys/class/net/eth1.43 ]; then
-  ip link add link eth1 name eth1.43 type vlan id 43
+if [ ! -e "/sys/class/net/$IPTV_IFACE" ]; then
+  ip link add link "${IPTV_IFACE%.*}" name "$IPTV_IFACE" type vlan id "${IPTV_IFACE##*.}"
 fi
 # 两条都是幂等操作: 已 up / 地址已存在时返回 EEXIST, 不做额外判断反而更省。
-ip link set eth1.43 up 2>/dev/null
-ip addr add 192.168.43.3/24 dev eth1.43 2>/dev/null
+ip link set "$IPTV_IFACE" up 2>/dev/null
+ip addr add "$IPTV_ADDR/24" dev "$IPTV_IFACE" 2>/dev/null
 
 # ---------------------------------------------------------------- 服务保活
 # udpxy: 组播转 HTTP, 监听 12123, 从 IPTV VLAN 收组播
 if ! pidof udpxy >/dev/null 2>&1; then
-  "$BASE/bin/udpxy" -p 12123 -m 192.168.43.3 -c 10 -B 65536 -T -S >/dev/null 2>&1 &
+  "$BASE/bin/udpxy" -p 12123 -m "$IPTV_ADDR" -c 10 -B 65536 -T -S >/dev/null 2>&1 &
 fi
 
 # rtp2httpd: 网页播放器 / 状态面板 / EPG, 监听 5140
@@ -88,7 +115,7 @@ if ! pidof rtp2httpd >/dev/null 2>&1; then
   # -O '*' : CORS 允许任意来源（电视/手机 App 跨域拉流需要）
   # --external-m3u-update-interval: 重读 M3U 与重抓 EPG 的间隔（秒）。
   #   build 时仅在 M3U 内容变化才发 HUP，这里的间隔作为兜底。
-  "$BASE/bin/rtp2httpd" -l 0.0.0.0:5140 -r eth1.43 -m 10 -B 524288 -O '*' \
+  "$BASE/bin/rtp2httpd" -l 0.0.0.0:5140 -r "$IPTV_IFACE" -m 10 -B 524288 -O '*' \
     -M "file://$BASE/www/iptv/iptv-r2h.m3u" -I 0 --external-m3u-update-interval 43200 \
     --pid-file /var/run/rtp2httpd.pid >/dev/null 2>&1 &
 fi
@@ -125,6 +152,21 @@ read -r cta < /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null
 # 天气历史数据: 一次性回填过去 7 天 (纯数据, 不含代码), 缓存 12 小时
 if [ -f "$BASE/www/cgi-bin/weatherhist" ] && [ ! -s /tmp/weather_hist.json ]; then
   QUERY_STRING="a=history" sh "$BASE/www/cgi-bin/weatherhist" >/dev/null 2>&1
+fi
+
+# ---------------------------------------------------------------- 原厂 common.js 副本
+# 缺了 /js/common.js 直接 404, 管理页下半截脚本不执行, 右下角也不出"路由控制台"入口。
+# 每次执行都自检: 原厂文件变化(固件升级)或副本缺失时重建, 用 /tmp 里的
+# md5 判重, 稳态下只有一次 md5sum。
+CM="$BASE/www/inject/common.js"
+CM_SRC='/www/js/common.js'
+if [ -f "$CM_SRC" ] && [ -f "$BASE/www/inject/patch.js" ]; then
+  cm_now=$(md5sum "$CM_SRC" 2>/dev/null | cut -d' ' -f1)
+  if [ -n "$cm_now" ] && { [ ! -s "$CM" ] || [ "$cm_now" != "$(cat /tmp/iptv/common.src.md5 2>/dev/null)" ]; }; then
+    cat "$CM_SRC" "$BASE/www/inject/patch.js" > "$CM" 2>/dev/null
+    chmod 644 "$CM" 2>/dev/null
+    printf '%s\n' "$cm_now" > /tmp/iptv/common.src.md5 2>/dev/null
+  fi
 fi
 
 # ---------------------------------------------------------------- nginx 路由

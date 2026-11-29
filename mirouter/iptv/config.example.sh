@@ -4,8 +4,16 @@
 
 PREFIX='/data/iptv'
 
-# 承载 IPTV 组播的 VLAN 接口（由 start.sh 创建）
+# 承载 IPTV 组播的 VLAN 接口（lan2 模式下由 start.sh 创建，wan 模式下由 WAN 侧提供）
 IFACE='eth1.43'
+
+# 接入方式：lan2 = 光猫 trunk 接 LAN2，start.sh 下发交换机 VLAN 43
+#           wan  = IPTV 复用 WAN 口，交换机不动，VLAN 43 由 WAN 侧打 tag
+# 留空按 lan2 处理
+IPTV_LINK='lan2'
+
+# 接口上的组播地址（udpxy 绑定与 m3u 使用），留空按 192.168.43.3
+IPTV_ADDR='192.168.43.3'
 
 # 组播转单播服务（udpxy）监听地址与端口
 MSD_PORT='12123'
