@@ -46,6 +46,10 @@
   `miniupnpd` 保留：BT 做种依赖它自动建立端口映射。开关为 `config.sh` 的 `ROAM_ENABLE`，
   用 `roam.sh on|off` 切换；`/etc` 为 ramfs，`disable` 状态重启即失，故由 `start.sh`
   每次执行时按配置兜底停止
+- `start.sh` 分快慢两条路径。快路径每分钟只做服务保活与 `rtp2httpd` 参数核对；
+  慢路径（交换机 VLAN、接口、内核参数、nginx 路由、页面同步）在开机后一次完成，
+  以 `/tmp` 标记为界，重启自动重跑。单次执行由 920 ms CPU 降至 100 ms，
+  需要强制重跑慢路径时删除 `/tmp/iptv/full.ok`
 
 ### 修复
 - `rtp2httpd` 的 `-B` 一直被内核静默截断。`net.core.rmem_max` 默认为 163840，

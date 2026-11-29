@@ -6,16 +6,103 @@
 #   wan   IPTV 复用 WAN 口，本脚本下发 VLAN 43 = "4t 5t"（WAN 侧）
 # 接口名与组播地址同样取自 config.sh 的 IFACE / IPTV_ADDR。
 #
-# 本脚本由 cron 每分钟执行一次, 因此这里只做两件事:
-#   1) 服务保活与接口自愈, 每条都带"已是目标状态就直接跳过"的判断;
-#   2) 内容没变就不写盘, 不留定时任务式的重复下发。
-# 一次性配置 (nginx 路由注入 / NTP 服务端) 用标记文件或配置内标记控制,
-# 重启后标记随 /tmp 或配置一起清空, 会自动重做。
+# 本脚本由 cron 每分钟执行一次, 分两段:
+#   快路径(每分钟): 只做服务保活与 rtp2httpd 参数核对, 不读配置、不碰交换机。
+#   慢路径(开机一次 / config.sh 变更后): 下发 VLAN、建接口、校内核参数、
+#     注入 nginx 路由、同步页面。完成后在 /tmp 落标记, 之后走快路径。
+# /tmp 是 tmpfs, 重启自动清空, 故每次开机必然重跑一次慢路径。
+# 需要强制重跑慢路径时(例如手工改过 swconfig): rm /tmp/iptv/full.ok
 BASE=/data/iptv
 CONF=/etc/nginx/miwifi-webinitrd.conf
 NGMARK='# iptv-routes v1'
 
 mkdir -p /etc/iptv "$BASE/www/iptv" /var/run/iptv /tmp/iptv 2>/dev/null
+
+# ---------------------------------------------------------------- 服务保活
+# 两条路径共用。依赖 BASE / IPTV_IFACE / IPTV_ADDR / ROAM, 由调用方准备好。
+keepalive() {
+  # 一次扫 /proc 取进程名与 pid。多次 pidof 每次都要遍历全部进程(本机 133 个),
+  # 实测 6 次 pidof 约 240ms, 一次扫 /proc 配合 read 内建约 40ms。
+  K_UD=; K_R2=; K_UH=; K_RM=
+  for d in /proc/[0-9]*; do
+    read -r K_N 2>/dev/null < "$d/comm" || continue
+    case "$K_N" in
+      udpxy)       K_UD=1 ;;
+      rtp2httpd)   K_R2="$K_R2 ${d#/proc/}" ;;
+      uhttpd)      K_UH=1 ;;
+      miwifi-roam) K_RM=1 ;;
+    esac
+  done
+
+  # udpxy: 组播转 HTTP, 监听 12123, 从 IPTV VLAN 收组播
+  [ -n "$K_UD" ] || "$BASE/bin/udpxy" -p 12123 -m "$IPTV_ADDR" -c 10 -B 65536 -T -S >/dev/null 2>&1 &
+
+  # rtp2httpd 参数自愈: 开机早期配置未就绪时可能带着缺省 IFACE 启动, 之后只按
+  # 进程存在与否判断就不再重拉, 于是长期绑在不存在的接口上。此时拉流失败、目标
+  # 接口 rx_packets 零增量, 与"上游没有组播"表现完全相同。SIGUSR1 只换 worker
+  # 不换参数, 必须让整个进程退出, 由下面一段按当前配置重新拉起。
+  K_STALE=
+  # 只在目标接口确实存在时才动手: 接口没起来说明环境未就绪, 杀掉也拉不起来,
+  # 反而会变成每分钟 kill 一次、流一直断。
+  if [ -e "/sys/class/net/$IPTV_IFACE" ]; then
+    for p in $K_R2; do
+      case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in
+        *" -r $IPTV_IFACE "*) ;;
+        *) K_STALE=1 ;;
+      esac
+    done
+  fi
+  if [ -n "$K_STALE" ]; then
+    for p in $K_R2; do kill "$p" 2>/dev/null; done
+    sleep 2
+    K_R2=
+  fi
+
+  # rtp2httpd: 网页播放器 / 状态面板 / EPG, 监听 5140
+  if [ -z "$K_R2" ]; then
+    # -O '*' : CORS 允许任意来源（电视/手机 App 跨域拉流需要）
+    # --external-m3u-update-interval: 重读 M3U 与重抓 EPG 的间隔（秒）。
+    #   build 时仅在 M3U 内容变化才发 HUP，这里的间隔作为兜底。
+    # -B 2097152 : UDP 接收缓冲 2MB。4K 源实测约 5MB/s, 2MB 约 0.42 秒,
+    #   512KB 只有 0.1 秒, 调度抖动或链路重传即可抽空, 表现为卡顿。
+    #   实际值受上面 rmem_max 的限制, 改这里必须同时确认那里已放开。
+    "$BASE/bin/rtp2httpd" -l 0.0.0.0:5140 -r "$IPTV_IFACE" -m 10 -B 2097152 -O '*' \
+      -M "file://$BASE/www/iptv/iptv-r2h.m3u" -I 0 --external-m3u-update-interval 43200 \
+      --pid-file /var/run/rtp2httpd.pid >/dev/null 2>&1 &
+  fi
+
+  # uhttpd: 前端 + CGI, 监听 8088
+  [ -n "$K_UH" ] || /usr/sbin/uhttpd -h "$BASE/www" -p 8088 -x /cgi-bin -t 60 -T 30 >/dev/null 2>&1 &
+
+  # 无线漫游(miwifi-roam): ROAM=0 时停用。UPnP(miniupnpd) 不在此列, BT 依赖它。
+  if [ "$ROAM" = '0' ] && [ -n "$K_RM" ]; then
+    /etc/init.d/miwifi-roam stop >/dev/null 2>&1
+  fi
+}
+
+# ---------------------------------------------------------------- 节目单节流
+# epg 命令本身约 100ms CPU。上游每天凌晨才补出当天节目, 每 5 分钟检查一次足够。
+# 用 /proc/uptime 的整数秒比较, read 是内建, 不产生进程; 重启后 /tmp 清空会立即跑一次。
+epg_tick() {
+  read -r EPG_NOW _ 2>/dev/null < /proc/uptime
+  EPG_NOW=${EPG_NOW%.*}
+  read -r EPG_LAST 2>/dev/null < /tmp/iptv/epg.up
+  case "$EPG_LAST" in ''|*[!0-9]*) EPG_LAST=0 ;; esac
+  [ $((EPG_NOW - EPG_LAST)) -ge 300 ] || return 0
+  "$BASE/iptv" epg >/dev/null 2>&1
+  printf '%s\n' "$EPG_NOW" > /tmp/iptv/epg.up 2>/dev/null
+}
+
+# ---------------------------------------------------------------- 快路径
+# 标记齐备且 config.sh 不比标记新, 说明慢路径已完成、配置未变。
+# params.sh 用 source 读入(0 次 fork), 避免每分钟再 sed 一遍配置。
+if [ -f /tmp/iptv/full.ok ] && [ -f /tmp/iptv/params.sh ] \
+   && [ ! "$BASE/etc/config.sh" -nt /tmp/iptv/full.ok ]; then
+  . /tmp/iptv/params.sh
+  keepalive
+  epg_tick
+  exit 0
+fi
 
 # ---------------------------------------------------------------- 配置与频道库
 # /data 尚未挂载时开机早期的 cron 可能抢跑: 此刻读不到 config.sh, 后面会退回缺省
@@ -135,58 +222,14 @@ RMAX=/proc/sys/net/core/rmem_max
 
 # ---------------------------------------------------------------- 停用无关服务
 # 无线漫游(miwifi-roam)在单台部署下不参与业务, 默认停用; 组 mesh 时把
-# config.sh 的 ROAM_ENABLE 改为 1, 或执行 tools/roam.sh on。
+# config.sh 的 ROAM_ENABLE 改为 1, 或执行 roam.sh on。停止动作在 keepalive() 里。
 # UPnP(miniupnpd)必须保留: BT / PT 做种依赖它自动建立端口映射。
-# /etc 为 ramfs, disable 生成的 rc.d 状态重启即失, 故每次执行时兜底一次。
 ROAM=$(cfgval ROAM_ENABLE)
 [ -n "$ROAM" ] || ROAM='0'
-if [ "$ROAM" = '0' ]; then
-  pidof miwifi-roam >/dev/null 2>&1 && /etc/init.d/miwifi-roam stop >/dev/null 2>&1
-fi
 
 # ---------------------------------------------------------------- 服务保活
-# udpxy: 组播转 HTTP, 监听 12123, 从 IPTV VLAN 收组播
-if ! pidof udpxy >/dev/null 2>&1; then
-  "$BASE/bin/udpxy" -p 12123 -m "$IPTV_ADDR" -c 10 -B 65536 -T -S >/dev/null 2>&1 &
-fi
-
-# rtp2httpd 参数自愈: 开机早期配置未就绪时可能带着缺省 IFACE 启动, 之后 pidof
-# 见进程在就不再重拉, 于是长期绑在不存在的接口上。此时拉流失败、目标接口
-# rx_packets 零增量, 与"上游没有组播"表现完全相同。SIGUSR1 只换 worker 不换参数,
-# 必须让整个进程退出, 由下面一段按当前配置重新拉起。
-R2H_STALE=
-# 只在目标接口确实存在时才动手: 接口没起来说明环境未就绪, 杀掉也拉不起来,
-# 反而会变成每分钟 kill 一次、流一直断。
-if [ -e "/sys/class/net/$IPTV_IFACE" ]; then
-  for p in $(pidof rtp2httpd); do
-    case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in
-      *" -r $IPTV_IFACE "*) ;;
-      *) R2H_STALE=1 ;;
-    esac
-  done
-fi
-if [ -n "$R2H_STALE" ]; then
-  for p in $(pidof rtp2httpd); do kill "$p" 2>/dev/null; done
-  sleep 2
-fi
-
-# rtp2httpd: 网页播放器 / 状态面板 / EPG, 监听 5140
-if ! pidof rtp2httpd >/dev/null 2>&1; then
-  # -O '*' : CORS 允许任意来源（电视/手机 App 跨域拉流需要）
-  # --external-m3u-update-interval: 重读 M3U 与重抓 EPG 的间隔（秒）。
-  #   build 时仅在 M3U 内容变化才发 HUP，这里的间隔作为兜底。
-  # -B 2097152 : UDP 接收缓冲 2MB。4K 源实测约 5MB/s, 2MB 约 0.42 秒,
-  #   512KB 只有 0.1 秒, 调度抖动或链路重传即可抽空, 表现为卡顿。
-  #   实际值受上面的 net.core.rmem_max 限制, 改这里必须同时确认那里已放开。
-  "$BASE/bin/rtp2httpd" -l 0.0.0.0:5140 -r "$IPTV_IFACE" -m 10 -B 2097152 -O '*' \
-    -M "file://$BASE/www/iptv/iptv-r2h.m3u" -I 0 --external-m3u-update-interval 43200 \
-    --pid-file /var/run/rtp2httpd.pid >/dev/null 2>&1 &
-fi
-
-# uhttpd: 前端 + CGI, 监听 8088
-if ! pidof uhttpd >/dev/null 2>&1; then
-  /usr/sbin/uhttpd -h "$BASE/www" -p 8088 -x /cgi-bin -t 60 -T 30 >/dev/null 2>&1 &
-fi
+# 慢路径下变量已就绪, 与快路径共用 keepalive()。
+keepalive
 
 # ---------------------------------------------------------------- 一次性系统配置
 # NTP 服务端: 让内网设备以 10.0.0.1 作为时间源 (UDP 123)。
@@ -203,7 +246,7 @@ fi
 
 # conntrack 上限: 默认 16384 对家用过大, 占内核 Slab。
 # 用 read 内建直接读 /proc, 不起进程, 因此不必加标记。
-read -r ctm < /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null
+read -r ctm 2>/dev/null < /proc/sys/net/netfilter/nf_conntrack_max
 case "$ctm" in
   ''|*[!0-9]*) ;;
   *) [ "$ctm" -gt 8192 ] && echo 8192 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null ;;
@@ -382,9 +425,18 @@ fi
 # 不跟随每分钟的保活节奏, 避免重复生成与写闪存。
 [ -s "$BASE/www/iptv/iptv-r2h.m3u" ] || "$BASE/iptv" build >/dev/null 2>&1
 
-# 节目单切片: 上游每天凌晨才补出当天节目, 每天一次的全量 build 跟不上。
-# 这里每分钟调一次, 是否真的重建由切片自己的 TTL（1 小时）与跨天判断决定,
-# 多数分钟只做两次 md5 比对, 不写闪存。
-"$BASE/iptv" epg >/dev/null 2>&1
+# ---------------------------------------------------------------- 慢路径收尾
+# 缓存本次读到的参数给快路径 source(0 次 fork), 并落 full.ok 表示交换机、接口、
+# 内核参数、nginx 路由均已就绪。ROAM 一并缓存, 省掉每分钟 sed 读一次配置。
+{
+  printf "IPTV_LINK='%s'\n" "$IPTV_LINK"
+  printf "IPTV_IFACE='%s'\n" "$IPTV_IFACE"
+  printf "IPTV_ADDR='%s'\n" "$IPTV_ADDR"
+  printf "ROAM='%s'\n" "$ROAM"
+} > /tmp/iptv/params.sh 2>/dev/null
 
+# 节目单切片: 节流见 epg_tick(5 分钟一次), 是否真的重建由切片自身 TTL 决定。
+epg_tick
+
+: > /tmp/iptv/full.ok 2>/dev/null
 exit 0
