@@ -43,8 +43,9 @@
 - 路由器天气页 `/manage/weather/` 同步上述列表、图表、实况图形与生活指数图标的改版。
   该页为 CGI 版独立实现（`mirouter/iptv/pages/weather/index.html`），改动逐处移植
 - 停用 `miwifi-roam`（无线漫游）。本机单台部署不组 mesh，该服务约占开机 CPU 时间的 0.8%。
-  `miniupnpd` 保留：BT 做种依赖它自动建立端口映射。`/etc` 为 ramfs，
-  `disable` 状态重启即失，故由 `start.sh` 每次执行时兜底停止
+  `miniupnpd` 保留：BT 做种依赖它自动建立端口映射。开关为 `config.sh` 的 `ROAM_ENABLE`，
+  用 `roam.sh on|off` 切换；`/etc` 为 ramfs，`disable` 状态重启即失，故由 `start.sh`
+  每次执行时按配置兜底停止
 
 ### 修复
 - `rtp2httpd` 的 `-B` 一直被内核静默截断。`net.core.rmem_max` 默认为 163840，

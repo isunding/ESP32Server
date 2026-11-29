@@ -134,11 +134,14 @@ RMAX=/proc/sys/net/core/rmem_max
 [ "$(cat "$RMAX" 2>/dev/null)" = "2097152" ] || echo 2097152 > "$RMAX" 2>/dev/null
 
 # ---------------------------------------------------------------- 停用无关服务
-# 无线漫游(miwifi-roam)不参与本机业务: 单台路由不组 mesh, 停止无副作用。
+# 无线漫游(miwifi-roam)在单台部署下不参与业务, 默认停用; 组 mesh 时把
+# config.sh 的 ROAM_ENABLE 改为 1, 或执行 tools/roam.sh on。
 # UPnP(miniupnpd)必须保留: BT / PT 做种依赖它自动建立端口映射。
 # /etc 为 ramfs, disable 生成的 rc.d 状态重启即失, 故每次执行时兜底一次。
-if pidof miwifi-roam >/dev/null 2>&1; then
-  /etc/init.d/miwifi-roam stop >/dev/null 2>&1
+ROAM=$(cfgval ROAM_ENABLE)
+[ -n "$ROAM" ] || ROAM='0'
+if [ "$ROAM" = '0' ]; then
+  pidof miwifi-roam >/dev/null 2>&1 && /etc/init.d/miwifi-roam stop >/dev/null 2>&1
 fi
 
 # ---------------------------------------------------------------- 服务保活

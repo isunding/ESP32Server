@@ -57,6 +57,10 @@ FCC_ADDR=''
 FCC_TYPE='telecom'
 FCC_ENABLE='0'
 
+# 无线漫游服务（miwifi-roam）。单台部署不需要，默认停用；
+# 组 mesh 时改为 1，或执行 tools/roam.sh on。留空按 0 处理
+ROAM_ENABLE='0'
+
 # RTSP 回看模板与回看天数
 RTSP_ENABLE='0'
 RTSP_TMPL=''
