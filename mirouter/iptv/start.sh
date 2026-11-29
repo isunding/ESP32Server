@@ -139,6 +139,26 @@ if ! pidof udpxy >/dev/null 2>&1; then
   "$BASE/bin/udpxy" -p 12123 -m "$IPTV_ADDR" -c 10 -B 65536 -T -S >/dev/null 2>&1 &
 fi
 
+# rtp2httpd 参数自愈: 开机早期配置未就绪时可能带着缺省 IFACE 启动, 之后 pidof
+# 见进程在就不再重拉, 于是长期绑在不存在的接口上。此时拉流失败、目标接口
+# rx_packets 零增量, 与"上游没有组播"表现完全相同。SIGUSR1 只换 worker 不换参数,
+# 必须让整个进程退出, 由下面一段按当前配置重新拉起。
+R2H_STALE=
+# 只在目标接口确实存在时才动手: 接口没起来说明环境未就绪, 杀掉也拉不起来,
+# 反而会变成每分钟 kill 一次、流一直断。
+if [ -e "/sys/class/net/$IPTV_IFACE" ]; then
+  for p in $(pidof rtp2httpd); do
+    case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in
+      *" -r $IPTV_IFACE "*) ;;
+      *) R2H_STALE=1 ;;
+    esac
+  done
+fi
+if [ -n "$R2H_STALE" ]; then
+  for p in $(pidof rtp2httpd); do kill "$p" 2>/dev/null; done
+  sleep 2
+fi
+
 # rtp2httpd: 网页播放器 / 状态面板 / EPG, 监听 5140
 if ! pidof rtp2httpd >/dev/null 2>&1; then
   # -O '*' : CORS 允许任意来源（电视/手机 App 跨域拉流需要）
