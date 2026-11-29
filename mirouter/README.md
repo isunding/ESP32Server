@@ -91,11 +91,20 @@ ssh root@10.0.0.1 'chmod 755 /data/iptv/bin/udpxy /data/iptv/bin/rtp2httpd; sh /
 
 接口名与组播地址取自同一文件的 `IFACE` / `IPTV_ADDR`，缺省 `eth1.43` / `192.168.43.3`。
 
+WAN 接入的可行性可先探测，不必改配置：
+
+```bash
+scp mirouter/tools/wan_probe.sh root@10.0.0.1:/tmp/
+ssh root@10.0.0.1 'sh /tmp/wan_probe.sh'
+```
+
+脚本把 VLAN 43 临时切到 WAN 侧端口，5 秒内收不到包且 ping 不通 `192.168.43.1` 时自动恢复
+原 VLAN 43。成立的前提是光猫在同一个口上按 tagged 方式送出 IPTV 业务与上网流量。
+
 自检：
 
 ```bash
-curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/news?a=cache"
-curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/sysstat?a=stat"
+curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/news?a=cache"curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/sysstat?a=stat"
 curl --noproxy "*" "http://10.0.0.1:12123/status"
 curl --noproxy "*" "http://10.0.0.1:5140/status"
 ```
