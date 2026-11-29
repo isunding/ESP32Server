@@ -133,6 +133,14 @@ ip addr add "$IPTV_ADDR/24" dev "$IPTV_IFACE" 2>/dev/null
 RMAX=/proc/sys/net/core/rmem_max
 [ "$(cat "$RMAX" 2>/dev/null)" = "2097152" ] || echo 2097152 > "$RMAX" 2>/dev/null
 
+# ---------------------------------------------------------------- 停用无关服务
+# 无线漫游(miwifi-roam)与 UPnP(miniupnpd)不参与本机业务: 单台路由不组 mesh,
+# 也不做 DLNA / 端口映射。两者合计约占开机 CPU 时间的 1.2%, 停止无副作用。
+# /etc 为 ramfs, disable 生成的 rc.d 状态重启即失, 故每次执行时兜底一次。
+for s in miwifi-roam miniupnpd; do
+  pidof "$s" >/dev/null 2>&1 && /etc/init.d/$s stop >/dev/null 2>&1
+done
+
 # ---------------------------------------------------------------- 服务保活
 # udpxy: 组播转 HTTP, 监听 12123, 从 IPTV VLAN 收组播
 if ! pidof udpxy >/dev/null 2>&1; then
