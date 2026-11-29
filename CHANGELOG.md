@@ -42,8 +42,8 @@
   7 天列表加大行高并收起温度区间条与箭头，天气文字不再被截断
 - 路由器天气页 `/manage/weather/` 同步上述列表、图表、实况图形与生活指数图标的改版。
   该页为 CGI 版独立实现（`mirouter/iptv/pages/weather/index.html`），改动逐处移植
-- 停用 `miwifi-roam`（无线漫游）与 `miniupnpd`（UPnP）。本机单台部署不组 mesh，
-  也不做 DLNA 与端口映射；两者合计约占开机 CPU 时间的 1.2%。`/etc` 为 ramfs，
+- 停用 `miwifi-roam`（无线漫游）。本机单台部署不组 mesh，该服务约占开机 CPU 时间的 0.8%。
+  `miniupnpd` 保留：BT 做种依赖它自动建立端口映射。`/etc` 为 ramfs，
   `disable` 状态重启即失，故由 `start.sh` 每次执行时兜底停止
 
 ### 修复
