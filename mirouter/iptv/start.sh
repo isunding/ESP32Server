@@ -3,7 +3,7 @@
 #
 # 接入方式由 /etc/iptv/config.sh 的 IPTV_LINK 决定：
 #   lan2  光猫 trunk 接 LAN2，本脚本下发交换机 VLAN 43 = "2t 6t"（缺省）
-#   wan   IPTV 复用 WAN 口，交换机不动，VLAN 43 由 WAN 侧打 tag
+#   wan   IPTV 复用 WAN 口，本脚本下发 VLAN 43 = "4t 5t"（WAN 侧）
 # 接口名与组播地址同样取自 config.sh 的 IFACE / IPTV_ADDR。
 #
 # 本脚本由 cron 每分钟执行一次, 因此这里只做两件事:
@@ -17,9 +17,20 @@ NGMARK='# iptv-routes v1'
 
 mkdir -p /etc/iptv "$BASE/www/iptv" /var/run/iptv /tmp/iptv 2>/dev/null
 
+# ---------------------------------------------------------------- 配置与频道库
+# /data 尚未挂载时开机早期的 cron 可能抢跑: 此刻读不到 config.sh, 后面会退回缺省
+# lan2/eth1.43, 把交换机写成 2t 6t、还建出多余的 eth1.43。直接返回, 等下一分钟。
+[ -s "$BASE/etc/config.sh" ] || exit 0
+
+# 配置放在 /etc/iptv (ramfs)。内容没变就不再覆写。
+if ! cmp -s "$BASE/etc/config.sh" /etc/iptv/config.sh 2>/dev/null; then
+  cp -f "$BASE/etc/config.sh" /etc/iptv/config.sh 2>/dev/null
+fi
+
 # ---------------------------------------------------------------- 接入方式
-# lan2: 光猫 trunk 接 LAN2, 由本脚本下发交换机 VLAN 43。
-# wan:  IPTV 复用 WAN 口, 交换机不动, VLAN 43 由 WAN 侧承载。
+# 必须在 config.sh 就位之后读取, 否则取到的是缺省值。
+# lan2: 光猫 trunk 接 LAN2, 由本脚本下发交换机 VLAN 43 = "2t 6t"。
+# wan:  IPTV 复用 WAN 口, 交换机 VLAN 43 = "4t 5t" (WAN 侧), 接口为 eth0.43。
 # 缺省 lan2, 与既有部署一致; 换机只改 config.sh, 不改本脚本。
 cfgval() {
   sed -n "s/^$1=['\"]*\([^'\"]*\)['\"]*$/\1/p" /etc/iptv/config.sh 2>/dev/null | head -n1
@@ -30,12 +41,6 @@ IPTV_IFACE=$(cfgval IFACE)
 [ -n "$IPTV_IFACE" ] || IPTV_IFACE='eth1.43'
 IPTV_ADDR=$(cfgval IPTV_ADDR)
 [ -n "$IPTV_ADDR" ] || IPTV_ADDR='192.168.43.3'
-
-# ---------------------------------------------------------------- 配置与频道库
-# 配置放在 /etc/iptv (ramfs)。内容没变就不再覆写。
-if ! cmp -s "$BASE/etc/config.sh" /etc/iptv/config.sh 2>/dev/null; then
-  cp -f "$BASE/etc/config.sh" /etc/iptv/config.sh 2>/dev/null
-fi
 
 # 只有 /etc/iptv 为空 (重启后) 才从种子恢复, 否则会覆盖掉扫描结果
 if [ ! -s /etc/iptv/channels.tsv ]; then
@@ -62,14 +67,12 @@ if [ -n "$dbm" ]; then
 fi
 
 # ---------------------------------------------------------------- 交换机 VLAN
-# 只在 IPTV_LINK=lan2 时执行。IPTV_LINK=wan 完全不碰交换机:
-# WAN 口的 VLAN 43 tag 由部署时一次性配置, 不放在每分钟的保活脚本里。
+# 两种接法各有固定目标串, 都只含 WAN/LAN2 侧与 CPU, 不含 LAN1/LAN3:
+#   lan2 -> "2t 6t"  (LAN2 tagged + CPU tagged)
+#   wan  -> "4t 5t"  (WAN 侧 tagged + CPU tagged)
+# 把 LAN3 带进 VLAN 43 会与光猫/机顶盒形成环路, 整网被封; 端口串是固定字面量,
+# 不做任何拼接。每次独立读取当前状态, 只做“与目标不一致才下发”的减负。
 if [ "$IPTV_LINK" = 'lan2' ]; then
-
-# 安全约定: 本段每次都必须独立读取当前状态再判断, 不复用缓存。
-# VLAN 43 只允许 "2t 6t" (LAN2 tagged + CPU tagged); 一旦把 LAN3 带进来,
-# 就会与光猫/机顶盒形成环路, 导致整网被封。端口串是固定字面量, 不做任何拼接,
-# 因此这里只做"与目标不一致才下发"的减负, 不改判断依据。
 
 # LAN1/LAN2/LAN3 都保持 VLAN1 (正常上网)
 if ! swconfig dev switch1 show 2>/dev/null | grep -A2 '^VLAN 1' | grep -q 'ports: 1 2 3 6'; then
@@ -81,9 +84,17 @@ if ! swconfig dev switch1 show 2>/dev/null | grep -A2 '^VLAN 1' | grep -q 'ports
 fi
 
 # IPTV: 光猫 trunk 接 LAN2, 只有 LAN2(tagged 43) + LAN CPU(6t)
-# 注意: 不要把 LAN3 加进 VLAN43 —— 实测会与光猫/机顶盒形成环路风暴!
 if ! swconfig dev switch1 show 2>/dev/null | grep -A2 '^VLAN 43' | grep -q 'ports: 2t 6t'; then
   swconfig dev switch1 vlan 43 set ports "2t 6t"
+  swconfig dev switch1 set apply
+fi
+
+else
+
+# IPTV: 单线复用, WAN 侧端口组 tagged 43 + CPU, VLAN 1/2 不动。
+# 重启后运行时可能被打回默认, 与目标不一致就重新下发。
+if ! swconfig dev switch1 show 2>/dev/null | grep -A2 '^VLAN 43' | grep -q 'ports: 4t 5t'; then
+  swconfig dev switch1 vlan 43 set ports "4t 5t"
   swconfig dev switch1 set apply
 fi
 
@@ -96,6 +107,17 @@ fi
 for l in eth1.46 eth0.45 eth1.45; do
   [ -e "/sys/class/net/$l" ] && ip link del "$l" 2>/dev/null
 done
+
+# 清掉另一种接法留下的 43 接口。两个接口同挂 192.168.43.3 会出现双地址双路由,
+# IGMP join 可能走错口。只删与本机 IFACE 不同的那一个, 同名单个不受影响。
+case "$IPTV_IFACE" in
+  eth0.43) OTHER_IF='eth1.43' ;;
+  eth1.43) OTHER_IF='eth0.43' ;;
+  *)       OTHER_IF='' ;;
+esac
+if [ -n "$OTHER_IF" ] && [ -e "/sys/class/net/$OTHER_IF" ]; then
+  ip link del "$OTHER_IF" 2>/dev/null
+fi
 
 if [ ! -e "/sys/class/net/$IPTV_IFACE" ]; then
   ip link add link "${IPTV_IFACE%.*}" name "$IPTV_IFACE" type vlan id "${IPTV_IFACE##*.}"
