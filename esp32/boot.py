@@ -30,6 +30,16 @@ try:
             network.hostname(_wifi.get("hostname") or "server")
         except Exception:
             pass
+        # 静态地址须在关联前写入：关联时已有 IP 就不再启动 DHCP 客户端。
+        # 配错（非本网段、与别的设备重号）会连上却 ping 不通，改回空值即恢复 DHCP。
+        if _wifi.get("ip"):
+            try:
+                _gw = _wifi.get("gw") or ""
+                _sta.ifconfig((_wifi["ip"], _wifi.get("mask") or "255.255.255.0",
+                               _gw, _wifi.get("dns") or _gw))
+                print("[boot] static ip", _wifi["ip"])
+            except Exception as e:
+                print("[boot] static ip fail:", e)
         if not _sta.isconnected():
             try:
                 _sta.connect(_wifi["ssid"], _wifi["password"])

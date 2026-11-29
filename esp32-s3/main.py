@@ -136,6 +136,12 @@ DEFAULT_CFG = {
         "ssid": "",
         "password": "",
         "hostname": "server",
+        # 静态地址：ip 留空走 DHCP（缺省）。填了地址就在关联前写入，掩码缺省
+        # 255.255.255.0，dns 缺省跟随 gw。同一局域网里多台设备需各配不同 ip。
+        "ip": "",
+        "mask": "255.255.255.0",
+        "gw": "",
+        "dns": "",
         "ap_ssid": "ESP32-Setup",
         "ap_pass": "esp32setup123",
     },
@@ -710,7 +716,9 @@ class App:
             print("[ota] pending", e)
         w = self.cfg["wifi"]
         self.net = netmgr.Net(w["ssid"], w["password"], w["hostname"],
-                              w["ap_ssid"], w["ap_pass"])
+                              w["ap_ssid"], w["ap_pass"],
+                              w.get("ip", ""), w.get("mask", "255.255.255.0"),
+                              w.get("gw", ""), w.get("dns", ""))
         r = self.cfg["router"]
         # yield_cb：等路由器 CGI 的每一小段都回头服务一次 HTTP。
         # 用 lambda 延迟取 self.web —— web 在下一行才创建，构造时还不能用。

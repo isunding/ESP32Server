@@ -37,6 +37,10 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
     "ssid": "YOUR_WIFI_SSID",       // 留空则启动配网热点
     "password": "YOUR_WIFI_PASSWORD",
     "hostname": "server",           // DHCP 主机名
+    "ip": "",                       // 静态地址，留空走 DHCP
+    "mask": "255.255.255.0",
+    "gw": "",                       // 网关，DNS 留空时同时作为 DNS
+    "dns": "",
     "ap_ssid": "ESP32-Setup",       // 配网热点名称
     "ap_pass": "esp32setup123"      // 配网热点密码，≥8 位
   },
@@ -97,6 +101,11 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
 
 `hostname` 通过 DHCP 上报，在支持本地 DNS 的路由器上可用 `http://server/` 访问。
 `.lan` / `.local` 后缀不可解析时使用裸主机名。
+
+`ip` 留空时由路由器分配地址。填写后设备在关联前写入静态地址，不再发起 DHCP 请求；
+`mask` 缺省为 `255.255.255.0`，`dns` 缺省与 `gw` 相同。同一局域网内多台设备须各配不同
+`ip`，重复时表现为其中一台无法访问。静态地址配错（不在本网段、网关不可达）时设备仍能
+关联 WiFi 但无法通信，改回空值即恢复 DHCP。`hostname` 与静态地址互不影响。
 
 ### `router`
 

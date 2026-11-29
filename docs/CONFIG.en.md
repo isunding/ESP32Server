@@ -38,6 +38,10 @@ as "unchanged" and keeps the current value.
     "ssid": "YOUR_WIFI_SSID",       // empty = start the setup AP
     "password": "YOUR_WIFI_PASSWORD",
     "hostname": "server",           // DHCP hostname
+    "ip": "",                       // static address, empty = DHCP
+    "mask": "255.255.255.0",
+    "gw": "",                       // gateway, also used as DNS when dns is empty
+    "dns": "",
     "ap_ssid": "ESP32-Setup",       // setup AP name
     "ap_pass": "esp32setup123"      // setup AP password, 8+ characters
   },
@@ -98,6 +102,13 @@ to that AP and open the config page to enter WiFi and router settings.
 
 `hostname` is reported over DHCP; on routers with local DNS the device is reachable at
 `http://server/`. Use the bare hostname when `.lan` / `.local` suffixes do not resolve.
+
+Leave `ip` empty to let the router assign an address. When set, the device writes the static
+address before associating and never starts the DHCP client; `mask` defaults to
+`255.255.255.0`, `dns` follows `gw` when empty. Every device on the same LAN needs its own
+`ip`; a duplicate leaves one of them unreachable. A wrong static address (other subnet,
+unreachable gateway) still associates but cannot communicate — clearing the value restores
+DHCP. `hostname` and the static address are independent.
 
 ### `router`
 

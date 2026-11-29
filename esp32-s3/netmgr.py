@@ -11,12 +11,20 @@ import gc
 
 class Net:
     def __init__(self, ssid, password, hostname="server",
-                 ap_ssid="ESP32-Setup", ap_pass="esp32setup123"):
+                 ap_ssid="ESP32-Setup", ap_pass="esp32setup123",
+                 ip="", mask="255.255.255.0", gw="", dns=""):
         self.ssid = ssid
         self.password = password
         self.hostname = hostname
         self.ap_ssid = ap_ssid
         self.ap_pass = ap_pass
+        # 静态地址：留空走 DHCP。静态地址在关联前写入，
+        # 关联后 DHCP 客户端不会启动，路由表按这里的 gw 走。
+        # 字段名不能叫 ip：本类已有 ip() 方法返回当前地址，同名会把方法盖掉。
+        self.static_ip = ip
+        self.mask = mask or "255.255.255.0"
+        self.gw = gw
+        self.dns = dns or gw
         self.sta = None
         self.ap = None
 
@@ -47,6 +55,22 @@ class Net:
             print("[wifi] connect() 非致命:", e)
         return False
 
+    def apply_static(self):
+        """把配置里的静态地址写到 STA 上，留空则保持 DHCP。
+
+        必须在 connect() 之前调用：ESP-IDF 在关联时检查已有 IP，
+        已经拿到地址再改会停在 DHCP 拿到的地址上，直到下次重连。
+        """
+        if not self.static_ip or not self.sta:
+            return False
+        try:
+            self.sta.ifconfig((self.static_ip, self.mask, self.gw, self.dns))
+            return True
+        except Exception as e:
+            # 地址格式不对或不在本网段时写不进去，退回 DHCP 继续联网
+            print("[wifi] static ip:", e)
+            return False
+
     def connect(self, timeout=15, yield_cb=None):
         try:
             network.hostname(self.hostname)
@@ -71,6 +95,7 @@ class Net:
             print("[wifi] 驱动初始化失败:", e)
             self.sta = None
             return False
+        self.apply_static()
         try:
             if self.sta.isconnected():
                 return True
