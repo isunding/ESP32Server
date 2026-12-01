@@ -2227,7 +2227,9 @@ class App:
         self.usgs_due = False
         t0 = time.ticks_ms()
         try:
-            raw = self.api_aux.get(P_USGS, 16384)
+            # 上限 64KB：USGS 的 2.5_day.csv 行数随当日震次波动，实测已达 18KB。
+            # 旧值 16384 一旦被超过，客户端抛 oversize，整轮取数作废、一整天补不上。
+            raw = self.api_aux.get(P_USGS, 65536)
         except Exception as e:
             print("[usgs]", e)
             self.usgs_fail_ts = time.ticks_ms()
