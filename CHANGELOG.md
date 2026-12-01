@@ -30,7 +30,7 @@
 - 新增 `watch` CGI：自选股清单读写，落盘 `/data/iptv/etc/watch.conf`，最多 12 支，只动文件不联网
 - `start.sh` 的 nginx 路由白名单补入 `news`、`quake`、`usgs`、`oil`、`quote`、`watch`，
   路由标记版本升至 `v2`
-- 控制台各页增加公共顶栏（`pages/nav.js`）：左侧站名与八个页签（首页 / 状态 / 频道 / 天气 /
+- 控制台各页增加公共顶栏（`pages/nav.js`）：左侧站名与八个页签同为一套胶囊按钮（首页 / 状态 / 频道 / 天气 /
   新闻 / 地震 / 行情 / 校时，页签只写字不加图标）；右上角亮 / 暗 / 跟随系统三枚图案按钮，
   选择存 localStorage。主题以 `html[data-theme]` 承载，用属性选择器覆盖各页原生的
   `prefers-color-scheme` 规则；body 自带的内边距会让顶栏缩进，脚本读计算样式后把上内边距归零、

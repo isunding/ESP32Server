@@ -44,8 +44,11 @@
     "padding:8px 14px;background:var(--bg2);border-bottom:1px solid var(--line);" +
     "position:sticky;top:0;z-index:60;box-sizing:border-box;" +
     "font:13px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}" +
-    ".mgnav .mg-brand{display:flex;align-items:center;gap:6px;color:var(--fg);" +
-    "text-decoration:none;font-weight:600;white-space:nowrap;flex:0 0 auto}" +
+    ".mgnav .mg-brand{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;" +
+    "color:var(--fg);text-decoration:none;background:var(--bg3);border:1px solid var(--line);" +
+    "border-radius:999px;padding:4px 11px;font-size:13px;font-weight:600;line-height:1.4;" +
+    "letter-spacing:.3px;white-space:nowrap}" +
+    ".mgnav .mg-brand:hover{border-color:var(--acc);color:var(--acc)}" +
     ".mgnav .mg-tabs{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0;" +
     "scrollbar-width:none;-ms-overflow-style:none}" +
     ".mgnav .mg-tabs::-webkit-scrollbar{display:none}" +
