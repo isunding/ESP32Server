@@ -11,10 +11,18 @@
   "use strict";
 
   var KEY = "mg-theme";
+
+  /* rtp2httpd 自带页面在 5140，不属于 /manage/，单独拼绝对地址；
+     第三位为 1 表示外链，点击另开窗口，避免顶栏在外部页面里消失。 */
+  var R2H = location.protocol + "//" + (location.hostname || "10.0.0.1") + ":5140";
+
+  /* 顺序按功能分组：概览 → 电视 → 信息 → 系统 */
   var TABS = [
     ["/manage/", "首页"],
     ["/manage/status/", "状态"],
     ["/manage/channel/", "频道"],
+    [R2H + "/player", "播放", 1],
+    [R2H + "/status", "转发", 1],
     ["/manage/weather/", "天气"],
     ["/manage/news/", "新闻"],
     ["/manage/quake/", "地震"],
@@ -123,7 +131,8 @@
     var cur = path();
     var tabs = TABS.map(function (t) {
       var on = t[0] === cur ? " on" : "";
-      return '<a class="' + on.trim() + '" href="' + t[0] + '">' + t[1] + "</a>";
+      var ext = t[2] ? ' target="_blank" rel="noopener"' : "";
+      return '<a class="' + on.trim() + '" href="' + t[0] + '"' + ext + ">" + t[1] + "</a>";
     }).join("");
 
     var box = document.createElement("div");
