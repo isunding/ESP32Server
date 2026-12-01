@@ -46,6 +46,24 @@
 | `svcstat` | `port=<端口>` | 探测本机服务端口，供页面判断在线状态 |
 | `sysstat` | `a=stat`、`a=dhcp`、`a=arp` | CPU、内存、负载、温度、流量、租约、ARP |
 | `memctl` | `a=analyze`、`a=clean` | 内存构成分析与释放可回收页 |
+| `quote` | `a=list`、`a=watch`、`a=cache`、`a=flush` | 新浪批量行情，一次请求取全部标的；指数与汇率清单取 `/data/iptv/etc/quote.conf`（缺失用内置默认），自选取 `/data/iptv/etc/watch.conf`；缓存 2 分钟 |
+| `watch` | `a=codes`、`a=list`、`a=add&code=`、`a=del&code=` | 自选股清单读写，落盘 `/data/iptv/etc/watch.conf`，最多 12 支，不联网 |
+
+## 控制台页面
+
+单文件页面，源码在 `iptv/pages/`，部署到 `/data/iptv/www/iptv/pages/`，经 nginx 的
+`/manage/` 访问；页面只调 `/cgi-bin/` 下的白名单接口，`start.sh` 负责补路由。
+
+| 页面 | 地址 | 数据来源 |
+|---|---|---|
+| 控制台首页 | `/manage/` | `sysstat`、`weather`、`svcstat` |
+| 路由器状态 | `/manage/status/` | `sysstat` |
+| 频道管理 | `/manage/channel/` | `iptv` |
+| 时间服务 | `/manage/ntp/` | `ntpctl` |
+| 天气 | `/manage/weather/` | `weather`、`weatherhist` |
+| 新闻 | `/manage/news/` | `news` |
+| 地震 | `/manage/quake/` | `quake`、`usgs` |
+| 行情 | `/manage/market/` | `quote`、`watch`、`oil` |
 
 ## 运行约束
 
@@ -104,6 +122,8 @@ ssh root@10.0.0.1 'sh /tmp/wan_probe.sh'
 
 ```bash
 curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/news?a=cache"
+curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/quote?a=list"
+curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/watch?a=codes"
 curl --noproxy "*" "http://10.0.0.1:8088/cgi-bin/sysstat?a=stat"
 curl --noproxy "*" "http://10.0.0.1:12123/status"
 curl --noproxy "*" "http://10.0.0.1:5140/status"

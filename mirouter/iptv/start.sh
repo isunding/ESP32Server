@@ -14,7 +14,7 @@
 # 需要强制重跑慢路径时(例如手工改过 swconfig): rm /tmp/iptv/full.ok
 BASE=/data/iptv
 CONF=/etc/nginx/miwifi-webinitrd.conf
-NGMARK='# iptv-routes v1'
+NGMARK='# iptv-routes v2'
 
 mkdir -p /etc/iptv "$BASE/www/iptv" /var/run/iptv /tmp/iptv 2>/dev/null
 
@@ -375,7 +375,8 @@ NGEOF
   fi
 
   # 所有 CGI 路由逐条补齐
-  for ep in iptv ntpctl weather weatherhist svcstat sysstat memctl; do
+  for ep in iptv ntpctl weather weatherhist svcstat sysstat memctl \
+            news quake usgs oil quote watch; do
     [ -f "$BASE/www/cgi-bin/$ep" ] || continue
     add_route "$ep"
   done

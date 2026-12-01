@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>地震 · 路由控制台</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌋</text></svg>">
+<style>
+:root{
+  --bg:#0f1216;--bg2:#161b22;--bg3:#1c232c;--line:#283141;
+  --fg:#e6edf3;--fg2:#8b98a9;--acc:#ff6a00;--ok:#3fb950;--err:#f85149;
+}
+@media(prefers-color-scheme:light){
+  :root{--bg:#f2f5f9;--bg2:#fff;--bg3:#e9eef4;--line:#d8dee4;--fg:#1f2328;--fg2:#59636e;}
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;white-space:nowrap}
+header .upd{flex:1;min-width:0;color:var(--fg2);font-size:12.5px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{background:var(--bg3);border:1px solid var(--line);color:var(--fg);border-radius:9px;
+  padding:7px 13px;font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{border-color:var(--acc);color:var(--acc)}
+.btn:disabled{opacity:.5;cursor:default}
+header a{color:var(--acc);text-decoration:none;font-size:14px;white-space:nowrap}
+
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:10px}
+.chips .lbl{color:var(--fg2);font-size:12px;margin-right:2px}
+.chips button{background:var(--bg2);border:1px solid var(--line);color:var(--fg2);
+  border-radius:20px;padding:5px 13px;font:inherit;font-size:12.5px;cursor:pointer;line-height:1.2}
+.chips button:hover{color:var(--fg)}
+.chips button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:12px}
+.card h2{font-size:13px;margin:0 0 12px;color:var(--fg2);font-weight:600;letter-spacing:.5px}
+
+/* 近 7 天柱状图：柱高按当天条数占峰值比例，柱内自下而上按震级区间堆叠 */
+.qchart{display:flex;align-items:flex-end;gap:6px;min-height:116px;margin-bottom:9px}
+.qb{flex:1;min-width:0;text-align:center}
+.qbn{height:15px;line-height:15px;font-size:10.5px;color:var(--fg2);
+  font-variant-numeric:tabular-nums}
+.qbtrack{height:80px;display:flex;align-items:flex-end;justify-content:center}
+.qstack{width:100%;max-width:30px;display:flex;flex-direction:column;
+  overflow:hidden;border-radius:6px 6px 2px 2px}
+.qstack>i{display:block;flex:1 1 0;min-height:0}
+.qstack>i.s6{background:#fa8a11}
+.qstack>i.s5{background:#f9f518}
+.qstack>i.s4{background:#7bc87f}
+.qstack>i.s3{background:#83d0da}
+.qstack.zero{height:2px;background:var(--bg3);border:1px solid var(--line);border-radius:3px}
+.qbd{margin-top:6px;font-size:10px;color:var(--fg2);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.qlegend{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:13px;
+  font-size:10.5px;color:var(--fg2)}
+.qlegend span{display:inline-flex;align-items:center;gap:5px}
+.qlegend i{width:8px;height:8px;border-radius:2px}
+.qlegend i.s6{background:#fa8a11}
+.qlegend i.s5{background:#f9f518}
+.qlegend i.s4{background:#7bc87f}
+.qlegend i.s3{background:#83d0da}
+.qsum{display:flex;margin-bottom:2px}
+.qsum>div{flex:1;min-width:0;text-align:center}
+.qsum .k{font-size:11.5px;color:var(--fg2)}
+.qsum .v{font-size:15px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+.qnote{font-size:11px;color:var(--fg2);text-align:center;margin-top:8px}
+
+.qfeed{display:flex;flex-direction:column;gap:10px}
+.qcard{display:flex;align-items:stretch;gap:12px;min-width:0;
+  background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.qmag{flex:0 0 54px;min-width:54px;border-radius:12px;color:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.qmag b{font-size:20px;letter-spacing:-.5px}
+.qmag small{font-size:9px;font-weight:500;opacity:.9;margin-top:3px;font-style:normal}
+.qmag.m6{background:#c0392b}
+.qmag.m5{background:#d98026}
+.qmag.m4{background:#3f9e5e}
+.qmag.m0{background:#2f8f9c}
+.qmain{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.qhd{display:flex;align-items:baseline;gap:10px}
+.qtitle{flex:1;min-width:0;font-size:14.5px;font-weight:600;line-height:1.4;
+  overflow-wrap:break-word}
+.qtime{flex:0 0 auto;font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums}
+.qmeta{margin-top:3px;font-size:12px;line-height:1.5;color:var(--fg2);
+  font-variant-numeric:tabular-nums;overflow-wrap:break-word}
+@media (max-width:520px){
+  .qcard{gap:10px;padding:11px 12px}
+  .qmag{flex:0 0 48px;min-width:48px}
+  .qmag b{font-size:18px}
+}
+.empty{color:var(--fg2);font-size:13px;text-align:center;padding:26px 0}
+.skel{height:70px;border-radius:14px;background:var(--bg3);opacity:.5}
+.foot{margin-top:22px;color:var(--fg2);font-size:12px;line-height:1.85}
+.foot code{background:var(--bg3);border:1px solid var(--line);border-radius:5px;
+  padding:1px 5px;font-size:11.5px}
+.totop{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+  width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--bg2);border:1px solid var(--line);color:var(--fg2);cursor:pointer;
+  font-size:16px;opacity:0;transform:translateY(10px);pointer-events:none;
+  transition:opacity .2s,transform .2s;z-index:40}
+.totop.show{opacity:1;transform:none;pointer-events:auto}
+.totop:hover{color:var(--acc);border-color:var(--acc)}
+.toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(16px);
+  background:#1f2937;border:1px solid var(--line);color:#e6edf3;padding:9px 18px;
+  border-radius:9px;opacity:0;transition:.25s;pointer-events:none;font-size:13px;z-index:50}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span style="font-size:22px">🌋</span>
+  <h1>地震</h1>
+  <span class="upd" id="updAt">加载中…</span>
+  <button class="btn" id="btnRefresh">刷新</button>
+  <a href="/iptv/">← 返回</a>
+</header>
+
+<div class="chips" id="scopeChips">
+  <span class="lbl">范围</span>
+  <button data-s="cn" class="on">国内</button>
+  <button data-s="global">全球</button>
+  <button data-s="usgs">USGS 全球</button>
+</div>
+
+<div class="card">
+  <h2>逐日次数（本次列表内）</h2>
+  <div class="qchart" id="qChart"></div>
+  <div class="qlegend">
+    <span><i class="s3"></i>M3–3.9</span>
+    <span><i class="s4"></i>M4–4.9</span>
+    <span><i class="s5"></i>M5–5.9</span>
+    <span><i class="s6"></i>M6 以上</span>
+  </div>
+  <div class="qsum">
+    <div><div class="k">本次列表</div><div class="v" id="cAll">—</div></div>
+    <div><div class="k">M3 以上</div><div class="v" id="c3">—</div></div>
+    <div><div class="k">M4 以上</div><div class="v" id="c4">—</div></div>
+    <div><div class="k">M5 以上</div><div class="v" id="c5">—</div></div>
+  </div>
+  <div class="qnote" id="qNote"></div>
+</div>
+
+<div class="chips" id="magChips">
+  <span class="lbl">筛选</span>
+  <button data-m="0" class="on">全部</button>
+  <button data-m="3">M3+</button>
+  <button data-m="4">M4+</button>
+  <button data-m="5">M5+</button>
+</div>
+
+<div id="list" class="qfeed">
+  <div class="skel"></div><div class="skel"></div><div class="skel"></div>
+</div>
+
+<p class="foot">
+  国内速报与全球震情由 <code>quake</code> CGI 转发（各缓存 30 分钟），
+  USGS 由 <code>usgs</code> CGI 转发（M2.5 以上、近 24 小时，缓存 15 分钟）。
+  上方柱状图按本次返回列表逐日归并，不是完整 7 天归档；换范围后重新统计。
+  震级配色：<b style="color:#7bc87f">M4</b> / <b style="color:#f9f518">M5</b> /
+  <b style="color:#fa8a11">M6+</b>。经纬度 N/S 为北 / 南纬，E/W 为东 / 西经。
+</p>
+</div>
+
+<button class="totop" id="toTop" type="button" aria-label="回到顶部">↑</button>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+var ALL = [], MIN = 0, SCOPE = "cn";
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function toast(msg) {
+  var t = $("toast");
+  t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("on"); }, 2400);
+}
+function api(url) {
+  return fetch(url, { cache: "no-store" }).then(function (r) { return r.text(); })
+    .then(function (t) { return t; });
+}
+
+function magCls(m) {
+  if (m >= 6) return "m6";
+  if (m >= 5) return "m5";
+  if (m >= 4) return "m4";
+  return "m0";
+}
+
+/* 上游给的是带符号十进制：北纬 / 东经为正，南纬 / 西经为负 */
+function hemi(v, pos, neg) {
+  var n = Number(v);
+  if (isNaN(n) || String(v) === "") return "—";
+  return Math.abs(n).toFixed(2) + "°" + (n < 0 ? neg : pos);
+}
+function coord(lat, lon) {
+  if (String(lat) === "" || String(lon) === "") return "";
+  return "经纬度：" + hemi(lat, "N", "S") + ", " + hemi(lon, "E", "W");
+}
+
+/* 卡片空间有限：2026-11-09 12:00:00 → 11-09 12:00 */
+function tshort(s) {
+  var m = /^\d{4}-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s || "");
+  return m ? m[1] + "-" + m[2] + " " + m[3] + ":" + m[4] : (s || "");
+}
+/* 深度按一位小数显示：USGS 的原始值是浮点，直接打印会带一长串尾数 */
+function fmtDepth(v) {
+  var n = Number(v);
+  if (String(v) === "" || isNaN(n)) return v || "—";
+  return String(Math.round(n * 10) / 10);
+}
+function dayOf(s) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || "");
+  return m ? m[1] + "-" + m[2] + "-" + m[3] : "";
+}
+
+/* CSV 行拆字段：place 里可能有逗号，用引号包着 */
+function csvLine(s) {
+  var out = [], cur = "", q = false, i, c;
+  for (i = 0; i < s.length; i++) {
+    c = s.charAt(i);
+    if (q) {
+      if (c === '"') {
+        if (s.charAt(i + 1) === '"') { cur += '"'; i++; }
+        else q = false;
+      } else cur += c;
+    } else if (c === '"') {
+      q = true;
+    } else if (c === ",") {
+      out.push(cur); cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+/* USGS 时间是 UTC ISO，转成本地时间字符串，与其它两路一致 */
+function isoLocal(s) {
+  var d = new Date(s);
+  if (isNaN(d.getTime())) return "";
+  function p2(n) { return n < 10 ? "0" + n : "" + n; }
+  return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()) + " " +
+    p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds());
+}
+
+/* 三路数据统一成 {mag,time,place,depth,lat,lon} */
+function normJson(txt) {
+  var d = JSON.parse(txt);
+  if (!d || d.code !== 200 || !d.data) return [];
+  var out = [];
+  for (var i = 0; i < d.data.length; i++) {
+    var n = d.data[i];
+    var tm = n.addtime || n.time || "";
+    if (!tm) continue;
+    var place = String(n.dizhi || n.weizhi || "");
+    place = place.split("（")[0];          /* 全球源末尾带「（北纬…东经…）」 */
+    out.push({
+      mag: Number(n.leve) || 0, time: tm, place: place,
+      depth: n.shendu == null ? "" : String(n.shendu),
+      lat: n.weidu == null ? "" : String(n.weidu),
+      lon: n.jingdu == null ? "" : String(n.jingdu)
+    });
+  }
+  return out;
+}
+
+function normUsgs(txt) {
+  var lines = String(txt || "").split("\n"), head = null, out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].replace(/\r$/, "");
+    if (!line) continue;
+    if (!head) {
+      head = csvLine(line);
+      if (head[0] !== "time") return [];
+      continue;
+    }
+    var f = csvLine(line);
+    if (f.length < 14) continue;
+    var tm = isoLocal(f[0]);
+    if (!tm || !f[4]) continue;
+    out.push({
+      mag: Number(f[4]) || 0, time: tm, place: f[13] || "",
+      depth: f[3] || "", lat: f[1] || "", lon: f[2] || ""
+    });
+  }
+  return out;
+}
+
+/* 统计：按列表里的日期归并，最多 7 天。
+   分档按 USGS 的震级区间，互斥后堆叠；M3 以下不计入柱高。 */
+function paintStats(items) {
+  var byDay = {}, i;
+  for (i = 0; i < items.length; i++) {
+    var d = dayOf(items[i].time);
+    if (!d) continue;
+    var o = byDay[d] || (byDay[d] = { n: 0, m3: 0, m4: 0, m5: 0, m6: 0 });
+    var m = items[i].mag;
+    o.n++;
+    if (m >= 3) o.m3++;
+    if (m >= 4) o.m4++;
+    if (m >= 5) o.m5++;
+    if (m >= 6) o.m6++;
+  }
+  var days = Object.keys(byDay).sort().slice(-7);
+  var max = 0;
+  days.forEach(function (d) { if (byDay[d].m3 > max) max = byDay[d].m3; });
+
+  $("qChart").innerHTML = days.map(function (d) {
+    var o = byDay[d];
+    var b6 = o.m6;
+    var b5 = Math.max(o.m5 - b6, 0);
+    var b4 = Math.max(o.m4 - o.m5, 0);
+    var b3 = Math.max(o.m3 - o.m4, 0);
+    var pct = max ? Math.round(o.m3 / max * 100) : 0;
+    if (o.m3 && pct < 4) pct = 4;
+    var segs = "";
+    [[b6, "s6"], [b5, "s5"], [b4, "s4"], [b3, "s3"]].forEach(function (s) {
+      if (s[0] > 0) segs += '<i class="' + s[1] + '" style="flex:' + s[0] + '"></i>';
+    });
+    var tip = d + " M3 以上 " + o.m3 + " 次";
+    if (o.m3) tip += "（M6+ " + b6 + " · M5 " + b5 + " · M4 " + b4 + " · M3 " + b3 + "）";
+    return '<div class="qb" title="' + esc(tip) + '">' +
+      '<div class="qbn">' + (o.m3 || "") + "</div>" +
+      '<div class="qbtrack">' +
+      (o.m3 ? '<div class="qstack" style="height:' + pct + '%">' + segs + "</div>"
+            : '<div class="qstack zero"></div>') +
+      "</div>" +
+      '<div class="qbd">' + esc(d.slice(5)) + "</div></div>";
+  }).join("") || '<div class="empty" style="flex:1">列表里还没有可统计的日期</div>';
+
+  var all = items.length, c3 = 0, c4 = 0, c5 = 0;
+  items.forEach(function (x) {
+    if (x.mag >= 3) c3++;
+    if (x.mag >= 4) c4++;
+    if (x.mag >= 5) c5++;
+  });
+  $("cAll").textContent = all ? all + " 次" : "—";
+  $("c3").textContent = all ? c3 + " 次" : "—";
+  $("c4").textContent = all ? c4 + " 次" : "—";
+  $("c5").textContent = all ? c5 + " 次" : "—";
+  $("qNote").textContent = days.length
+    ? "覆盖 " + days[0] + " 至 " + days[days.length - 1] + " 共 " + days.length + " 天"
+    : "";
+}
+
+function render() {
+  var items = ALL.filter(function (x) { return x.mag >= MIN; });
+  if (!items.length) {
+    $("list").innerHTML = '<div class="empty">' +
+      (ALL.length ? "没有达到该震级的地震"
+        : (SCOPE === "global" ? "暂无全球数据，稍后自动刷新"
+          : SCOPE === "usgs" ? "暂无 USGS 数据，稍后自动刷新"
+            : "暂无国内数据，稍后自动刷新")) + "</div>";
+    return;
+  }
+  $("list").innerHTML = items.map(function (x) {
+    var co = coord(x.lat, x.lon);
+    return '<div class="qcard">' +
+      '<div class="qmag ' + magCls(x.mag) + '"><b>' +
+      (x.mag ? x.mag.toFixed(1) : "—") + "</b><small>震级</small></div>" +
+      '<div class="qmain">' +
+        '<div class="qhd"><span class="qtitle">' + esc(x.place || "位置未知") + "</span>" +
+        (x.time ? '<span class="qtime">' + esc(tshort(x.time)) + "</span>" : "") + "</div>" +
+        '<div class="qmeta">深度：' + esc(fmtDepth(x.depth)) + " km</div>" +
+        (co ? '<div class="qmeta">' + esc(co) + "</div>" : "") +
+      "</div></div>";
+  }).join("");
+}
+
+function load(force) {
+  var b = $("btnRefresh");
+  b.disabled = true;
+  var url;
+  if (SCOPE === "global") url = "/cgi-bin/quake?a=global";
+  else if (SCOPE === "usgs") url = "/cgi-bin/usgs?a=list";
+  else url = "/cgi-bin/quake?a=list";
+  /* 刷新先清对应 CGI 的缓存，再取；三个源的缓存各自独立 */
+  var pre = force
+    ? fetch((SCOPE === "usgs" ? "/cgi-bin/usgs" : "/cgi-bin/quake") + "?a=flush",
+        { cache: "no-store" }).catch(function () {})
+    : Promise.resolve();
+  return pre.then(function () { return api(url); }).then(function (txt) {
+    var items = SCOPE === "usgs" ? normUsgs(txt) : normJson(txt);
+    ALL = items.sort(function (a, b) { return a.time < b.time ? 1 : -1; });
+    paintStats(ALL);
+    render();
+    var tag = SCOPE === "global" ? "全球" : SCOPE === "usgs" ? "USGS" : "国内";
+    $("updAt").textContent = ALL.length
+      ? tag + " · 最近 " + (ALL[0].time || "").replace(/^\d{4}-/, "")
+      : tag + " · 无数据";
+  }).catch(function () {
+    $("updAt").textContent = "读取失败";
+    $("list").innerHTML = '<div class="empty">接口无响应，点刷新重试</div>';
+  }).then(function () { b.disabled = false; });
+}
+
+$("scopeChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  var s = t.getAttribute("data-s");
+  if (!s || s === SCOPE) return;
+  SCOPE = s;
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  $("updAt").textContent = "加载中…";
+  ALL = [];
+  paintStats(ALL);
+  $("list").innerHTML = '<div class="skel"></div><div class="skel"></div>';
+  MIN = 0;
+  [].forEach.call($("magChips").querySelectorAll("button"), function (b) {
+    b.className = b.getAttribute("data-m") === "0" ? "on" : "";
+  });
+  load(false);
+});
+
+$("magChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  MIN = Number(t.getAttribute("data-m")) || 0;
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+$("btnRefresh").addEventListener("click", function () {
+  $("updAt").textContent = "刷新中…";
+  load(true);
+});
+
+window.addEventListener("scroll", function () {
+  var b = $("toTop");
+  var y = window.pageYOffset || 0;
+  var need = y > (window.innerHeight || 600);
+  b.className = need ? "totop show" : "totop";
+}, { passive: true });
+$("toTop").addEventListener("click", function () {
+  try { window.scrollTo({ top: 0, behavior: "smooth" }); }
+  catch (e) { window.scrollTo(0, 0); }
+});
+
+load(false);
+/* 三路缓存 TTL 都在 15 分钟以上，页面停留时 10 分钟重读一次足够 */
+setInterval(function () { if (!document.hidden) load(false); }, 600000);
+</script>
+<script src="/manage/nav.js" defer></script>
+</body>
+</html>

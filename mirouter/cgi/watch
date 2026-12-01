@@ -1,0 +1,92 @@
+#!/bin/sh
+# 自选股清单 CGI — 只读写清单文件，不联网
+#   ?a=codes        代码清单，新闻页标注「已在自选」用
+#   ?a=list         代码清单与条数，行情页展示用
+#   ?a=add&code=sh600519
+#   ?a=del&code=sh600519
+#
+# 清单存 /data/iptv/etc/watch.conf，一行一个代码。名称不落盘：
+# 中文名由 quote 带上游的 GBK 字节给页面还原，清单只保留代码，读写都不涉及编码。
+# 增删都是幂等的，重复添加只保留一份。
+
+CONF=${WATCH_CONF:-/data/iptv/etc/watch.conf}
+MAX=12
+
+hdr() {
+  printf 'Content-Type: application/json; charset=utf-8\r\n'
+  printf 'Cache-Control: no-store\r\n\r\n'
+}
+getp() {
+  printf '%s' "$QUERY_STRING" | tr '&' '\n' | grep "^$1=" | head -1 | cut -d= -f2- \
+    | sed 's/+/ /g'
+}
+
+CODE=$(getp code | tr 'A-Z' 'a-z')
+
+# 只接受 sh/sz/bj + 6 位数字，或新浪外汇的 fx_ 代码
+valid() {
+  case "$1" in
+    sh[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
+    sz[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
+    bj[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
+    fx_*[0-9a-z]) return 0 ;;
+  esac
+  return 1
+}
+
+# 输出 {"ok":1,"n":N,"codes":["..",".."]}
+dump() {
+  n=0
+  list=""
+  if [ -s "$CONF" ]; then
+    while read -r c; do
+      [ -n "$c" ] || continue
+      n=$((n + 1))
+      if [ -z "$list" ]; then
+        list="\"$c\""
+      else
+        list="$list,\"$c\""
+      fi
+    done < "$CONF"
+  fi
+  printf '{"ok":1,"n":%s,"codes":[%s]}\n' "$n" "$list"
+}
+
+case "$(getp a)" in
+  add)
+    if ! valid "$CODE"; then
+      hdr; printf '{"ok":0,"msg":"代码格式不对，例：sh600519"}\n'; exit 0
+    fi
+    if [ -s "$CONF" ] && grep -qxF "$CODE" "$CONF" 2>/dev/null; then
+      hdr; dump; exit 0
+    fi
+    cnt=0
+    [ -s "$CONF" ] && cnt=$(grep -c . "$CONF" 2>/dev/null)
+    [ -n "$cnt" ] || cnt=0
+    if [ "$cnt" -ge "$MAX" ]; then
+      hdr; printf '{"ok":0,"msg":"最多 %s 支"}\n' "$MAX"; exit 0
+    fi
+    mkdir -p "$(dirname "$CONF")" 2>/dev/null
+    if printf '%s\n' "$CODE" >> "$CONF" 2>/dev/null; then
+      hdr; dump
+    else
+      hdr; printf '{"ok":0,"msg":"写入失败，检查 %s 的权限"}\n' "$CONF"
+    fi
+    ;;
+  del)
+    if [ -z "$CODE" ]; then
+      hdr; printf '{"ok":0,"msg":"缺少 code"}\n'; exit 0
+    fi
+    if [ -s "$CONF" ]; then
+      grep -vxF "$CODE" "$CONF" > "$CONF.tmp" 2>/dev/null
+      mv -f "$CONF.tmp" "$CONF" 2>/dev/null
+    fi
+    hdr; dump
+    ;;
+  list|codes|"")
+    hdr; dump
+    ;;
+  *)
+    hdr; printf '{"ok":0,"msg":"未知操作"}\n'
+    ;;
+esac

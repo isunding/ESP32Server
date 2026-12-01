@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>新闻 · 路由控制台</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📰</text></svg>">
+<style>
+:root{
+  --bg:#0f1216;--bg2:#161b22;--bg3:#1c232c;--line:#283141;
+  --fg:#e6edf3;--fg2:#8b98a9;--acc:#ff6a00;--ok:#3fb950;--err:#f85149;
+}
+@media(prefers-color-scheme:light){
+  :root{--bg:#f2f5f9;--bg2:#fff;--bg3:#e9eef4;--line:#d8dee4;--fg:#1f2328;--fg2:#59636e;}
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;white-space:nowrap}
+header .upd{flex:1;min-width:0;color:var(--fg2);font-size:12.5px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{background:var(--bg3);border:1px solid var(--line);color:var(--fg);border-radius:9px;
+  padding:7px 13px;font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{border-color:var(--acc);color:var(--acc)}
+.btn:disabled{opacity:.5;cursor:default}
+header a{color:var(--acc);text-decoration:none;font-size:14px;white-space:nowrap}
+
+/* 筛选条：与板端页面同一套观感 */
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:10px}
+.chips .lbl{color:var(--fg2);font-size:12px;margin-right:2px}
+.chips button{background:var(--bg2);border:1px solid var(--line);color:var(--fg2);
+  border-radius:20px;padding:5px 13px;font:inherit;font-size:12.5px;cursor:pointer;line-height:1.2}
+.chips button:hover{color:var(--fg)}
+.chips button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+
+.feed{display:flex;flex-direction:column;gap:9px}
+.frow{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.fh{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+.ft{font:600 12px/1 ui-monospace,Menlo,Consolas,monospace;color:var(--fg2);
+  font-variant-numeric:tabular-nums;letter-spacing:.2px}
+.flv{font:600 10.5px/1 ui-monospace,Menlo,Consolas,monospace;color:#fff;
+  border-radius:5px;padding:2px 5px}
+.flv.A{background:#d1373a}.flv.B{background:#dd7a1e}.flv.C{background:#5a6673}
+.ftag{font-size:11px;color:var(--fg2);background:var(--bg3);border:1px solid var(--line);
+  border-radius:5px;padding:1px 6px;white-space:nowrap}
+.fbtn{font:inherit;font-size:11.5px;color:var(--acc);background:transparent;
+  border:1px solid var(--line);border-radius:5px;padding:1px 7px;cursor:pointer;line-height:1.5}
+.fbtn:hover{border-color:var(--acc)}
+.fbtn.added{background:rgba(255,106,0,.14);border-color:var(--acc)}
+.fbtn:disabled{opacity:.5}
+.fb{font-size:14.5px;line-height:1.72;overflow-wrap:break-word}
+.fb b{color:var(--fg);font-weight:600}
+.empty{color:var(--fg2);font-size:13px;text-align:center;padding:26px 0}
+.skel{height:74px;border-radius:14px;background:var(--bg3);opacity:.5}
+.more{text-align:center;color:var(--fg2);font-size:12.5px;padding:14px 0 4px}
+.foot{margin-top:22px;color:var(--fg2);font-size:12px;line-height:1.85}
+.foot code{background:var(--bg3);border:1px solid var(--line);border-radius:5px;
+  padding:1px 5px;font-size:11.5px}
+.totop{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+  width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--bg2);border:1px solid var(--line);color:var(--fg2);cursor:pointer;
+  font-size:16px;opacity:0;transform:translateY(10px);pointer-events:none;
+  transition:opacity .2s,transform .2s;z-index:40}
+.totop.show{opacity:1;transform:none;pointer-events:auto}
+.totop:hover{color:var(--acc);border-color:var(--acc)}
+.toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(16px);
+  background:#1f2937;border:1px solid var(--line);color:#e6edf3;padding:9px 18px;
+  border-radius:9px;opacity:0;transition:.25s;pointer-events:none;font-size:13px;z-index:50}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span style="font-size:22px">📰</span>
+  <h1>新闻</h1>
+  <span class="upd" id="updAt">加载中…</span>
+  <button class="btn" id="btnRefresh">刷新</button>
+  <a href="/iptv/">← 返回</a>
+</header>
+
+<div class="chips" id="lvChips">
+  <span class="lbl">等级</span>
+  <button data-lv="" class="on">全部</button>
+  <button data-lv="A">重要 A</button>
+  <button data-lv="B">一般 B</button>
+  <button data-lv="C">普通 C</button>
+</div>
+<div class="chips" id="subChips"><span class="lbl">主题</span></div>
+
+<div id="list" class="feed">
+  <div class="skel"></div><div class="skel"></div><div class="skel"></div>
+</div>
+
+<div class="more" id="moreWrap" style="display:none">继续上滑加载更早的</div>
+
+<p class="foot">
+  财联社电报经路由器 <code>news</code> CGI 转发，首页缓存 5 分钟；翻页按本页最早一条的时间
+  往前取，不写缓存。点股票标签加入自选，再点一次移除，自选股在行情页可见。
+</p>
+</div>
+
+<button class="totop" id="toTop" type="button" aria-label="回到顶部">↑</button>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+var LIMIT = 30, ALL = [], LV = "", SUB = "", MORE = 0, BUSY = false, WATCH = {};
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function toast(msg) {
+  var t = $("toast");
+  t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("on"); }, 2400);
+}
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+function hhmm(ts) {
+  var d = new Date(ts * 1000);
+  return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+    pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+
+/* 电报正文习惯用【小标题】开头，把括号内的字加粗；只认成对的全角括号 */
+function boldBracket(s) {
+  return esc(s).replace(/【([^】]*)】/g, "【<b>$1</b>】");
+}
+
+/* 猜交易所前缀：6→sh，0/3→sz，4/8→bj */
+function mkt(code) {
+  var c = String(code || "");
+  if (/^6/.test(c)) return "sh" + c;
+  if (/^[03]/.test(c)) return "sz" + c;
+  if (/^[48]/.test(c)) return "bj" + c;
+  return c;
+}
+
+function api(url) {
+  return fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); });
+}
+
+/* 上游一条电报 → 页面结构。上游字段见板端 refresh_news() 的解析。 */
+function parse(d) {
+  var rd = (d && d.data && d.data.roll_data) || [];
+  return rd.map(function (n) {
+    var subs = (n.subjects || []).map(function (s) { return s.subject_name || ""; })
+      .filter(Boolean);
+    var stk = (n.stock_list || []).map(function (s) {
+      return (s.StockID || s.stock_id || "") + (s.name || "");
+    }).filter(Boolean);
+    return {
+      key: String(n.id == null ? (n.ctime || "") : n.id),
+      ctime: Number(n.ctime) || 0,
+      lv: n.level || "",
+      subjects: subs,
+      stk: stk,
+      title: n.title || n.brief || "",
+      text: n.content || n.title || n.brief || ""
+    };
+  });
+}
+
+function stockBtns(x) {
+  return x.stk.slice(0, 3).map(function (s) {
+    var raw = s.replace(/[^0-9]/g, "");
+    var name = s.replace(/[0-9]/g, "").replace(/^(sh|sz|bj)/i, "");
+    if (!raw) return "";
+    var code = mkt(raw), added = !!WATCH[code];
+    return '<button class="fbtn' + (added ? " added" : "") + '" data-code="' + esc(code) +
+      '" title="' + (added ? "已在自选，点击移除" : "点击加入自选") + '">' +
+      esc(name || raw) + " " + esc(raw) + "</button>";
+  }).join("");
+}
+
+function render() {
+  var items = ALL.filter(function (x) {
+    if (LV && x.lv !== LV) return false;
+    if (SUB && x.subjects.indexOf(SUB) < 0) return false;
+    return true;
+  });
+  if (!items.length) {
+    $("list").innerHTML = '<div class="empty">' +
+      (ALL.length ? "没有符合筛选条件的电报" : "暂无数据，稍后自动刷新") + "</div>";
+    return;
+  }
+  $("list").innerHTML = items.map(function (x) {
+    var stk = stockBtns(x);
+    var cap = stk ? 2 : 3;
+    var tags = x.subjects.slice(0, cap).map(function (s) {
+      return '<span class="ftag">' + esc(s) + "</span>";
+    }).join("");
+    if (x.subjects.length > cap) {
+      tags += '<span class="ftag" title="' + esc(x.subjects.join(" ")) + '">+' +
+        (x.subjects.length - cap) + "</span>";
+    }
+    return '<div class="frow">' +
+      '<div class="fh"><span class="ft">' + hhmm(x.ctime) + "</span>" +
+      '<span class="flv ' + esc(x.lv || "C") + '">' + esc(x.lv || "C") + "</span>" +
+      tags + stk + "</div>" +
+      '<div class="fb">' + boldBracket(x.text || x.title) + "</div></div>";
+  }).join("");
+}
+
+function subChips() {
+  var cnt = {}, i;
+  for (i = 0; i < ALL.length; i++) {
+    ALL[i].subjects.forEach(function (s) { cnt[s] = (cnt[s] || 0) + 1; });
+  }
+  var names = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; }).slice(0, 6);
+  $("subChips").innerHTML = '<span class="lbl">主题</span>' +
+    '<button data-sub=""' + (SUB ? "" : ' class="on"') + ">不限</button>" +
+    names.map(function (s) {
+      return '<button data-sub="' + esc(s) + '"' + (SUB === s ? ' class="on"' : "") + ">" +
+        esc(s) + "</button>";
+    }).join("");
+}
+
+function paint() {
+  $("moreWrap").style.display = (MORE || BUSY) ? "" : "none";
+  $("moreWrap").textContent = BUSY ? "加载中…" : "继续上滑加载更早的";
+  $("updAt").textContent = (ALL.length ? "最新 " + hhmm(ALL[0].ctime) : "—") +
+    " · 已载 " + ALL.length + " 条";
+}
+
+function load(force) {
+  if (BUSY) return Promise.resolve();
+  BUSY = true;
+  $("btnRefresh").disabled = true;
+  var url = "/cgi-bin/news?a=list";
+  /* 点刷新先清路由器缓存再取，否则 5 分钟内拿到的还是同一份 */
+  var pre = force ? api("/cgi-bin/news?a=flush").catch(function () {}) : Promise.resolve();
+  return pre.then(function () { return api(url); }).then(function (d) {
+    if (!d || d.errno !== 0) {
+      $("updAt").textContent = (d && d.msg) || "上游取数失败，稍后重试";
+      if (!ALL.length) {
+        $("list").innerHTML = '<div class="empty">接口无响应，点刷新重试</div>';
+      }
+      return;
+    }
+    ALL = parse(d).sort(function (a, b) { return b.ctime - a.ctime; });
+    MORE = 1;
+    subChips();
+    render();
+    paint();
+    loadWatch();
+    setTimeout(maybeMore, 120);
+  }).catch(function () {
+    $("updAt").textContent = "读取失败";
+    $("list").innerHTML = '<div class="empty">接口无响应，点刷新重试</div>';
+  }).then(function () {
+    BUSY = false;
+    $("btnRefresh").disabled = false;
+  });
+}
+
+/* 翻页游标取当前最老一条的时间；到底或整页重复就停 */
+function loadMore() {
+  if (BUSY || !MORE || !ALL.length) return Promise.resolve();
+  BUSY = true;
+  paint();
+  var before = ALL[ALL.length - 1].ctime, beforeLen = ALL.length;
+  return api("/cgi-bin/news?a=page&last_time=" + before).then(function (d) {
+    if (d && d.errno === 0) {
+      var have = {};
+      ALL.forEach(function (x) { have[x.key] = 1; });
+      parse(d).forEach(function (x) {
+        if (x.key === "undefined") return;
+        if (!have[x.key]) { have[x.key] = 1; ALL.push(x); }
+      });
+      ALL.sort(function (a, b) { return b.ctime - a.ctime; });
+      if (ALL.length === beforeLen) MORE = 0;
+      subChips();
+      render();
+      loadWatch();
+    } else {
+      MORE = 0;
+    }
+  }).catch(function () {
+    toast("加载失败，请重试");
+    MORE = 0;
+  }).then(function () {
+    BUSY = false;
+    paint();
+    setTimeout(maybeMore, 80);
+  });
+}
+
+function maybeMore() {
+  if (!MORE || BUSY) return;
+  var vh = window.innerHeight || 0;
+  var y = window.scrollY || 0;
+  var h = (document.body && document.body.scrollHeight) || 0;
+  if (!vh || y + vh >= h - 240) loadMore();
+}
+
+/* 只查代码清单，不触发行情请求；行情页增删后这边刷新也能跟上 */
+function loadWatch() {
+  return api("/cgi-bin/watch?a=codes").then(function (d) {
+    WATCH = {};
+    (d.codes || []).forEach(function (c) { WATCH[c] = 1; });
+    [].forEach.call(document.querySelectorAll(".fbtn"), function (b) {
+      var on = !!WATCH[b.getAttribute("data-code")];
+      b.className = on ? "fbtn added" : "fbtn";
+      b.title = on ? "已在自选，点击移除" : "点击加入自选";
+    });
+  }).catch(function () {});
+}
+
+$("lvChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  LV = t.getAttribute("data-lv") || "";
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+$("subChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  SUB = t.getAttribute("data-sub") || "";
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+$("list").addEventListener("click", function (e) {
+  var btn = e.target.closest ? e.target.closest(".fbtn") : null;
+  if (!btn) return;
+  var code = btn.getAttribute("data-code");
+  var added = !!WATCH[code];
+  btn.disabled = true;
+  api("/cgi-bin/watch?a=" + (added ? "del" : "add") + "&code=" + encodeURIComponent(code))
+    .then(function (r) {
+      btn.disabled = false;
+      if (!r || !r.ok) { toast((r && r.msg) || "操作失败"); return; }
+      WATCH = {};
+      (r.codes || []).forEach(function (c) { WATCH[c] = 1; });
+      [].forEach.call(document.querySelectorAll(".fbtn"), function (b) {
+        var on = !!WATCH[b.getAttribute("data-code")];
+        b.className = on ? "fbtn added" : "fbtn";
+        b.title = on ? "已在自选，点击移除" : "点击加入自选";
+      });
+      toast(added ? "已从自选移除 " + code : "已加入自选 " + code);
+    }).catch(function () {
+      btn.disabled = false;
+      toast("请求失败，请重试");
+    });
+});
+
+$("btnRefresh").addEventListener("click", function () {
+  $("updAt").textContent = "取数中…";
+  load(true);
+});
+
+window.addEventListener("scroll", maybeMore, { passive: true });
+
+/* 回到顶部：超过一屏才出现 */
+(function () {
+  var b = $("toTop"), shown = false;
+  function upd() {
+    var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+    var need = y > (window.innerHeight || 600);
+    if (need === shown) return;
+    shown = need;
+    b.className = need ? "totop show" : "totop";
+  }
+  window.addEventListener("scroll", upd, { passive: true });
+  window.addEventListener("resize", upd, { passive: true });
+  b.addEventListener("click", function () {
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); }
+    catch (e) { window.scrollTo(0, 0); }
+  });
+  upd();
+})();
+
+load(false);
+/* 停在顶部时每 5 分钟重读一次缓存；正在翻页不打断 */
+setInterval(function () {
+  if (window.scrollY > 200 || BUSY) return;
+  load(false);
+}, 300000);
+</script>
+<script src="/manage/nav.js" defer></script>
+</body>
+</html>

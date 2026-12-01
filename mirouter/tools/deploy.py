@@ -140,7 +140,17 @@ def deploy_iptv(t, restart):
         t.run("mv -f /tmp/page.html %s/www/iptv/pages/%s/index.html && chmod 644 %s/www/iptv/pages/%s/index.html"
               % (BASE, sub.name, BASE, sub.name))
         count += 1
-    print("iptv 已部署：start.sh、iptv、config、patch.js、%d 个页面" % count)
+    # 页面目录顶层的公共资源（nav.js 之类），按扩展名收
+    assets = 0
+    for f in sorted(pages.iterdir()):
+        if not f.is_file() or f.suffix not in (".js", ".css"):
+            continue
+        t.put(f, "/tmp/" + f.name)
+        t.run("mv -f /tmp/%s %s/www/iptv/pages/%s && chmod 644 %s/www/iptv/pages/%s"
+              % (f.name, BASE, f.name, BASE, f.name))
+        assets += 1
+    print("iptv 已部署：start.sh、iptv、config、patch.js、%d 个页面、%d 个公共资源"
+          % (count, assets))
 
     if restart:
         print(t.run("sh %s/start.sh; pidof udpxy; pidof rtp2httpd" % BASE))

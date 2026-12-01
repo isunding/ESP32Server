@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>行情 · 路由控制台</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💹</text></svg>">
+<style>
+:root{
+  --bg:#0f1216;--bg2:#161b22;--bg3:#1c232c;--line:#283141;
+  --fg:#e6edf3;--fg2:#8b98a9;--acc:#ff6a00;--ok:#3fb950;--err:#f85149;
+}
+@media(prefers-color-scheme:light){
+  :root{--bg:#f2f5f9;--bg2:#fff;--bg3:#e9eef4;--line:#d8dee4;--fg:#1f2328;--fg2:#59636e;}
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;white-space:nowrap}
+header .upd{flex:1;min-width:0;color:var(--fg2);font-size:12.5px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{background:var(--bg3);border:1px solid var(--line);color:var(--fg);border-radius:9px;
+  padding:7px 13px;font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{border-color:var(--acc);color:var(--acc)}
+.btn:disabled{opacity:.5;cursor:default}
+header a{color:var(--acc);text-decoration:none;font-size:14px;white-space:nowrap}
+
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:12px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--fg2);font-weight:600;letter-spacing:.5px;
+  display:flex;align-items:baseline;gap:8px}
+.card h2 .small{font-weight:400;font-size:11.5px;color:var(--fg2)}
+
+/* 行情行：左侧名称+副行，右侧价格+涨跌；价格等宽数字，跳动时不抖 */
+.mkrow{display:grid;grid-template-columns:1fr auto;align-items:center;
+  gap:2px 14px;padding:11px 0;border-bottom:1px solid var(--line)}
+.mkrow:last-child{border-bottom:0;padding-bottom:2px}
+.mkrow .nm{font-size:14.5px;font-weight:600;letter-spacing:.2px}
+.mkrow .sub{font-size:11px;color:var(--fg2);letter-spacing:.3px}
+.mkrow .pv{font:600 21px/1.15 ui-monospace,Menlo,Consolas,monospace;
+  letter-spacing:-.4px;text-align:right;font-variant-numeric:tabular-nums}
+.mkrow .ch{font:600 12px/1.2 ui-monospace,Menlo,Consolas,monospace;
+  text-align:right;margin-top:3px}
+/* A 股习惯：涨红、跌绿、平灰 */
+.mkrow.up .pv,.mkrow.up .ch{color:var(--err)}
+.mkrow.down .pv,.mkrow.down .ch{color:var(--ok)}
+.mkrow.flat .pv,.mkrow.flat .ch{color:var(--fg2)}
+.mkrow .tail{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.wdel{color:var(--fg2);font-size:13px;padding:2px 6px;cursor:pointer;text-decoration:none}
+.wdel:hover{color:var(--err)}
+.addrow{display:flex;gap:8px;margin-top:12px}
+.addrow input{flex:1;min-width:0;background:var(--bg3);border:1px solid var(--line);
+  color:var(--fg);border-radius:9px;padding:8px 11px;font:inherit;font-size:13px}
+.addrow input:focus{outline:none;border-color:var(--acc)}
+.empty{color:var(--fg2);font-size:13px;padding:6px 0}
+.skel{height:44px;border-radius:10px;background:var(--bg3);opacity:.5;margin:8px 0}
+.foot{margin-top:22px;color:var(--fg2);font-size:12px;line-height:1.85}
+.foot code{background:var(--bg3);border:1px solid var(--line);border-radius:5px;
+  padding:1px 5px;font-size:11.5px}
+.toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(16px);
+  background:#1f2937;border:1px solid var(--line);color:#e6edf3;padding:9px 18px;
+  border-radius:9px;opacity:0;transition:.25s;pointer-events:none;font-size:13px;z-index:50}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span style="font-size:22px">💹</span>
+  <h1>行情</h1>
+  <span class="upd" id="updAt">加载中…</span>
+  <button class="btn" id="btnRefresh">刷新</button>
+  <a href="/iptv/">← 返回</a>
+</header>
+
+<div class="card">
+  <h2>自选股 <span class="small" id="wCnt"></span></h2>
+  <div id="listWatch"><div class="skel"></div><div class="skel"></div></div>
+  <div class="addrow">
+    <input id="wCode" placeholder="sh600519 / sz000001 / fx_susdcny" autocomplete="off">
+    <a class="btn" id="wAdd">添加</a>
+  </div>
+</div>
+
+<div class="card" id="cardIndex">
+  <h2>指数</h2>
+  <div id="listIndex"><div class="skel"></div><div class="skel"></div></div>
+</div>
+
+<div class="card" id="cardFx">
+  <h2>汇率</h2>
+  <div id="listFx"><div class="skel"></div><div class="skel"></div></div>
+</div>
+
+<div class="card" id="cardOil">
+  <h2>油价 <span class="small" id="oilAt"></span></h2>
+  <div id="listOil"><div class="skel"></div></div>
+</div>
+
+<p class="foot">
+  指数、汇率与自选来自新浪财经 <code>hq.sinajs.cn</code>，经 <code>quote</code> CGI 一次批量取，
+  缓存 2 分钟；未打开本页时不联网。<br>
+  自选股清单存在路由器 <code>/data/iptv/etc/watch.conf</code>，最多 12 支。<br>
+  油价经 <code>oil</code> CGI 转发，按天缓存，一天只取一次。
+</p>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function toast(msg) {
+  var t = $("toast");
+  t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("on"); }, 2400);
+}
+function api(url) {
+  return fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); });
+}
+
+/* 价格精度按量级定：指数上千用 2 位，汇率 6 点多要用 4 位，
+   否则 6.67 四舍五入成 6.67 会把 0.04% 的波动抹平。 */
+function fmtPrice(v) {
+  var n = Number(v);
+  if (!isFinite(n)) return "—";
+  if (n >= 100) return n.toFixed(2);
+  if (n >= 10) return n.toFixed(3);
+  return n.toFixed(4);
+}
+function signed(v, digits) {
+  var n = Number(v) || 0;
+  return (n > 0 ? "+" : "") + n.toFixed(digits);
+}
+
+/* 上游把股票名以 GBK 字节的十六进制返回，这里用浏览器解码 */
+function gbkName(hex) {
+  if (!hex) return "";
+  try {
+    var n = hex.length >> 1, a = new Uint8Array(n);
+    for (var i = 0; i < n; i++) a[i] = parseInt(hex.substr(i * 2, 2), 16);
+    return new TextDecoder("gbk").decode(a);
+  } catch (e) { return ""; }
+}
+
+function quoteName(d) {
+  if (d.name) return d.name;
+  return gbkName(d.n) || d.code;
+}
+
+function rowHTML(d) {
+  var pct = Number(d.pct) || 0;
+  var cls = pct > 0 ? "up" : (pct < 0 ? "down" : "flat");
+  var digits = Math.abs(Number(d.price) || 0) >= 100 ? 2 : 4;
+  var when = (d.date || "") + (d.time ? " " + d.time : "");
+  return '<div class="mkrow ' + cls + '">' +
+    '<div><div class="nm">' + esc(quoteName(d)) + "</div>" +
+    '<div class="sub">' + esc(when) + "</div></div>" +
+    '<div class="tail"><div><div class="pv">' + fmtPrice(d.price) + "</div>" +
+    '<div class="ch">' + signed(d.chg, digits) + " · " + signed(pct, 2) + "%</div></div></div>" +
+    "</div>";
+}
+
+var lastTxt = "";
+function render(q) {
+  if (!q || !q.ok) {
+    $("updAt").textContent = (q && q.msg) || "行情不可用";
+    return;
+  }
+  var items = q.items || [], idx = [], fx = [];
+  items.forEach(function (d) { (d.kind === "fx" ? fx : idx).push(d); });
+
+  $("listIndex").innerHTML = idx.length
+    ? idx.map(rowHTML).join("")
+    : '<span class="empty">暂无数据</span>';
+  $("listFx").innerHTML = fx.length
+    ? fx.map(rowHTML).join("")
+    : '<span class="empty">暂无数据</span>';
+  $("cardIndex").style.display = idx.length ? "" : "none";
+  $("cardFx").style.display = fx.length ? "" : "none";
+
+  var age = Number(q.age) || 0;
+  lastTxt = (age < 60 ? age + " 秒前更新" : Math.round(age / 60) + " 分钟前更新");
+  $("updAt").textContent = lastTxt;
+}
+
+/* ---------- 自选股 ---------- */
+function watchRow(d, missing) {
+  if (missing) {
+    return '<div class="mkrow flat">' +
+      '<div><div class="nm">' + esc(d.code) + "</div>" +
+      '<div class="sub">行情暂缺</div></div>' +
+      '<div class="tail"><a class="wdel" data-del="' + esc(d.code) + '" title="从自选移除">✕</a></div>' +
+      "</div>";
+  }
+  var pct = Number(d.pct) || 0;
+  var cls = pct > 0 ? "up" : (pct < 0 ? "down" : "flat");
+  var digits = Math.abs(Number(d.price) || 0) >= 100 ? 2 : 4;
+  return '<div class="mkrow ' + cls + '">' +
+    '<div><div class="nm">' + esc(quoteName(d)) + "</div>" +
+    '<div class="sub">' + esc(d.code) + "</div></div>" +
+    '<div class="tail"><div><div class="pv">' + fmtPrice(d.price) + "</div>" +
+    '<div class="ch">' + signed(d.chg, digits) + " · " + signed(pct, 2) + "%</div></div>" +
+    '<a class="wdel" data-del="' + esc(d.code) + '" title="从自选移除">✕</a></div></div>';
+}
+
+function renderWatch(codes, q) {
+  if (!codes.length) {
+    $("listWatch").innerHTML = '<span class="empty">还没有自选，下面输入代码添加</span>';
+    $("wCnt").textContent = "";
+    return;
+  }
+  var by = {}, got = (q && q.items) || [];
+  got.forEach(function (d) { by[d.code] = d; });
+  var html = "", miss = 0;
+  codes.forEach(function (c) {
+    if (by[c]) html += watchRow(by[c], false);
+    else { html += watchRow({ code: c }, true); miss++; }
+  });
+  $("listWatch").innerHTML = html;
+  $("wCnt").textContent = codes.length + " 支 · " +
+    (!q || !q.ok ? "行情源不可用" : miss ? "部分行情暂缺" : "已更新");
+  [].forEach.call($("listWatch").querySelectorAll("[data-del]"), function (el) {
+    el.addEventListener("click", function () {
+      watchOp("del", this.getAttribute("data-del"));
+    });
+  });
+}
+
+function loadWatch(force) {
+  return api("/cgi-bin/watch?a=codes").then(function (w) {
+    var codes = (w && w.codes) || [];
+    if (!codes.length) { renderWatch([], null); return; }
+    return api("/cgi-bin/quote?a=watch" + (force ? "&force=1" : ""))
+      .then(function (q) { renderWatch(codes, q); })
+      .catch(function () { renderWatch(codes, null); });
+  }).catch(function () {
+    $("listWatch").innerHTML = '<span class="empty">自选清单读取失败</span>';
+  });
+}
+
+function watchOp(op, code) {
+  return api("/cgi-bin/watch?a=" + op + "&code=" + encodeURIComponent(code))
+    .then(function (d) {
+      if (!d || !d.ok) { toast((d && d.msg) || "操作失败"); return; }
+      toast(op === "add" ? "已添加 " + code : "已移除 " + code);
+      return loadWatch(false);
+    }).catch(function () { toast("操作失败，检查连接"); });
+}
+
+$("wAdd").addEventListener("click", function () {
+  var v = $("wCode").value.trim().toLowerCase();
+  if (!/^(sh|sz|bj)\d{6}$/.test(v) && !/^fx_[a-z]+$/.test(v)) {
+    toast("代码格式：sh600519 / sz000001");
+    return;
+  }
+  $("wCode").value = "";
+  watchOp("add", v);
+});
+$("wCode").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") $("wAdd").click();
+});
+
+/* ---------- 油价 ---------- */
+var OIL_NAME = { "92": "92 号汽油", "95": "95 号汽油", "98": "98 号汽油",
+  "89": "89 号汽油", "0h": "0 号柴油", "10h": "-10 号柴油",
+  "20h": "-20 号柴油", "35h": "-35 号柴油" };
+var OIL_ORDER = ["92", "95", "98", "89", "0h", "10h", "20h", "35h"];
+
+function oilRows(zone) {
+  var html = OIL_ORDER.filter(function (k) {
+    return zone[k] !== undefined && zone[k] !== null;
+  }).map(function (k) {
+    var v = Number(zone[k]), bd = Number(zone[k + "bd"]);
+    var cls = bd > 0 ? "up" : (bd < 0 ? "down" : "flat");
+    var sub = "元/升" + (zone.jq ? " · " + zone.jq : "") +
+      (zone.area ? "（" + zone.area + "）" : "");
+    return '<div class="mkrow ' + cls + '">' +
+      '<div><div class="nm">' + esc(OIL_NAME[k] || k) + "</div>" +
+      '<div class="sub">' + esc(sub) + "</div></div>" +
+      '<div class="tail"><div><div class="pv">' + v.toFixed(2) + "</div>" +
+      '<div class="ch">' + (isFinite(bd) ? signed(bd, 2) + " 元" : "—") + "</div></div></div>" +
+      "</div>";
+  }).join("");
+  return html;
+}
+
+function renderOil(d) {
+  if (!d || d.code !== 200) {
+    $("oilAt").textContent = (d && d.msg) || "不可用";
+    $("listOil").innerHTML = '<span class="empty">油价暂不可用</span>';
+    return;
+  }
+  var zones = [], data = d.data || {};
+  if (Object.prototype.toString.call(data) === "[object Array]") zones = data;
+  else Object.keys(data).forEach(function (k) {
+    if (data[k] && typeof data[k] === "object") zones.push(data[k]);
+  });
+  var html = zones.map(oilRows).join("");
+  $("listOil").innerHTML = html || '<span class="empty">暂无数据</span>';
+  $("oilAt").textContent = (d.sheng || "") + (d.date ? " · 调价 " + d.date : "");
+}
+
+function loadOil(force) {
+  var pre = force ? fetch("/cgi-bin/oil?a=flush", { cache: "no-store" })
+    .catch(function () {}) : Promise.resolve();
+  return pre.then(function () { return api("/cgi-bin/oil?a=list"); })
+    .then(renderOil).catch(function () {
+      $("oilAt").textContent = "取数失败";
+      $("listOil").innerHTML = '<span class="empty">油价暂不可用</span>';
+    });
+}
+
+function load(force) {
+  var p = "/cgi-bin/quote" + (force ? "?force=1" : "");
+  return api(p).then(render).catch(function () {
+    $("updAt").textContent = "取数失败，稍后重试";
+  });
+}
+
+$("btnRefresh").addEventListener("click", function () {
+  var b = this;
+  b.disabled = true;
+  $("updAt").textContent = "取数中…";
+  load(true).then(function () { return loadWatch(true); })
+    .then(function () { return loadOil(true); })
+    .then(function () { b.disabled = false; });
+});
+
+/* 串行取数：指数/汇率 → 自选 → 油价，别让三个请求同时打上游 */
+load(false)
+  .then(function () { return loadWatch(false); })
+  .then(function () { return loadOil(false); });
+
+/* 页面可见时每 60 秒静默取一次；CGI 有 2 分钟 TTL，多数请求直接命中缓存 */
+var tick = setInterval(function () {
+  if (document.hidden) return;
+  load(false).then(function () { return loadWatch(false); });
+}, 60000);
+
+document.addEventListener("visibilitychange", function () {
+  if (document.hidden) {
+    clearInterval(tick);
+  } else {
+    load(false).then(function () { return loadWatch(false); });
+    tick = setInterval(function () {
+      if (!document.hidden) load(false).then(function () { return loadWatch(false); });
+    }, 60000);
+  }
+});
+</script>
+<script src="/manage/nav.js" defer></script>
+</body>
+</html>

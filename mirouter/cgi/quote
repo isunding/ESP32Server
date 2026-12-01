@@ -1,0 +1,236 @@
+#!/bin/sh
+# 行情报价 CGI — 新浪批量行情，指数/汇率与自选股两路，2 分钟缓存 + 单飞锁
+#   ?a=list    指数与汇率，清单取 /data/iptv/etc/quote.conf，文件不存在用内置默认
+#   ?a=watch   自选股，清单取 /data/iptv/etc/watch.conf（watch CGI 维护）
+#   ?a=cache   缓存状态
+#   ?a=flush   清缓存
+#
+# 一个请求批量取全部标的：新浪支持 /list=代码,代码，一次握手约 1.5KB。
+# 名称两路来源：quote.conf 里的中文名直接用；自选股只知道代码，回上游的 GBK
+# 原始字节（十六进制）给页面用 TextDecoder("gbk") 还原，路由器上不需要码表。
+# 上游格式见 rap.py 的 _q_one：A 股 [2]昨收 [3]现价 [30]日期 [31]时间；
+# 外汇 [0]时间 [8]现价 [10]涨跌幅 [11]涨跌额。
+
+QUOTE_CONF=${QUOTE_CONF:-/data/iptv/etc/quote.conf}
+WATCH_CONF=${WATCH_CONF:-/data/iptv/etc/watch.conf}
+# 上游名称是 GBK 原始字节，按字节处理，不要让工具按 UTF-8 判成二进制或乱换
+LC_ALL=C
+export LC_ALL
+UA='ra81-iptv'
+URL='https://hq.sinajs.cn'
+TTL=120
+CACHE=/tmp/quote_cache.json
+LOCK=/tmp/quote.lock
+A=list
+
+case "$QUERY_STRING" in
+  *a=watch*) CACHE=/tmp/quote_watch_cache.json; LOCK=/tmp/quote_watch.lock; A=watch ;;
+esac
+TS=$CACHE.ts
+FORCE=0
+case "$QUERY_STRING" in *force=1*) FORCE=1 ;; esac
+
+META_F=/tmp/quote_meta.$$
+DATA_F=/tmp/quote_data.$$
+OUT_F=/tmp/quote_parsed.$$
+cleanup() { rm -f "$META_F" "$DATA_F" "$OUT_F" "$CACHE.tmp"; }
+
+hdr() {
+  printf 'Content-Type: application/json; charset=utf-8\r\n'
+  printf 'Cache-Control: no-store\r\n\r\n'
+}
+
+# 清单：code|name|kind，每行一个，name 与 kind 可空
+meta() {
+  if [ "$A" = "watch" ]; then
+    [ -s "$WATCH_CONF" ] || return 0
+    tr -d '\r' < "$WATCH_CONF" | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' \
+      | sed 's/[[:space:]]*$//; s/$/||/'
+  elif [ -s "$QUOTE_CONF" ]; then
+    tr -d '\r' < "$QUOTE_CONF" | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$'
+  else
+    printf '%s\n' \
+      'sh000001|上证指数|index' \
+      'sz399001|深证成指|index' \
+      'sz399006|创业板指|index' \
+      'fx_susdcny|美元 / 人民币|fx' \
+      'fx_seurcny|欧元 / 人民币|fx' \
+      'fx_shkdcny|港元 / 人民币|fx'
+  fi
+}
+
+# GBK 字节转十六进制，交给浏览器解码；三个工具都没有就留空，页面退回显示代码
+hexof() {
+  if command -v od >/dev/null 2>&1; then
+    printf '%s' "$1" | od -An -tx1 | tr -d ' \n'
+  elif command -v hexdump >/dev/null 2>&1; then
+    printf '%s' "$1" | hexdump -v -e '1/1 "%02x"' 2>/dev/null
+  elif command -v xxd >/dev/null 2>&1; then
+    printf '%s' "$1" | xxd -p | tr -d '\n'
+  fi
+}
+
+age_now() {
+  echo $(( $(date +%s) - $(cat "$TS" 2>/dev/null || echo 0) ))
+}
+
+# 缓存里存的是取数当时的快照，age 每次出栈时按时间戳重算
+serve_cache() {
+  sed "s/\"age\":[0-9]*/\"age\":$(age_now)/" "$CACHE"
+}
+
+fresh() {
+  [ -s "$CACHE" ] && [ -f "$TS" ] || return 1
+  [ "$(age_now)" -lt "$TTL" ]
+}
+
+# 把上游文本与清单合并成中间行，字段用 \001 分隔：
+# code 本地名 分组 现价 涨跌 涨跌幅 日期 时间 GBK名
+# 不用制表符：read 会把连续制表符并成一个，本地名为空时后面的字段整体错位。
+parse() {
+  awk -v meta="$META_F" '
+    FILENAME == meta {
+      k = index($0, "|")
+      if (!k) next
+      c = substr($0, 1, k - 1)
+      rest = substr($0, k + 1)
+      k2 = index(rest, "|")
+      if (k2) { nm = substr(rest, 1, k2 - 1); kd = substr(rest, k2 + 1) }
+      else    { nm = rest; kd = "" }
+      if (!(c in NAME)) { ORD[++cnt] = c }
+      NAME[c] = nm; KIND[c] = kd
+      next
+    }
+    {
+      i = index($0, "var hq_str_")
+      if (!i) next
+      s = substr($0, i + 11)
+      eq = index(s, "=")
+      if (!eq) next
+      code = substr(s, 1, eq - 1)
+      q1 = index(s, "\"")
+      if (!q1) next
+      r = substr(s, q1 + 1)
+      q2 = index(r, "\"")
+      if (!q2) next
+      n = split(substr(r, 1, q2 - 1), f, ",")
+      if (code ~ /^fx_/) {
+        if (n < 12) next
+        price = f[9] + 0; pct = f[11] + 0; chg = f[12] + 0
+        date = ""
+        for (k = n; k > 0; k--)
+          if (length(f[k]) == 10 && substr(f[k], 5, 1) == "-") { date = f[k]; break }
+        tm = substr(f[1], 1, 5)
+      } else {
+        if (n < 32) next
+        prev = f[3] + 0; cur = f[4] + 0
+        if (prev <= 0) next
+        if (cur <= 0) { cur = prev; chg = 0 } else { chg = cur - prev }
+        price = cur; pct = chg * 100 / prev
+        date = f[31]; tm = substr(f[32], 1, 5)
+      }
+      if (price <= 0) next
+      DATA[code] = sprintf("%.4f\001%.4f\001%.4f\001%s\001%s", price, chg, pct, date, tm)
+    }
+    END {
+      for (i = 1; i <= cnt; i++) {
+        c = ORD[i]
+        if (!(c in DATA)) continue
+        printf "%s\001%s\001%s\001%s\n", c, NAME[c], KIND[c], DATA[c]
+      }
+    }
+  ' "$META_F" "$DATA_F" 2>/dev/null
+}
+
+# 自选股只知道代码：名称从上游原文里取第一个字段（GBK 原始字节）。
+# 不在 awk 里取：某些 awk 会按 UTF-8 解释字段，把 GBK 字节换成替换字符。
+gbkname() {
+  sed -n "s/.*var hq_str_$1=\"\([^,\"]*\),.*/\1/p" "$DATA_F" 2>/dev/null | head -1
+}
+
+# 由中间行拼 JSON；名称优先用清单里的中文，缺了才写 GBK 十六进制给页面还原
+build() {
+  out=""
+  SEP=$(printf '\001')
+  while IFS="$SEP" read -r code lname kind price chg pct date tm; do
+    [ -n "$code" ] || continue
+    if [ -n "$lname" ]; then
+      nh=""
+    else
+      nh=$(hexof "$(gbkname "$code")")
+    fi
+    item=$(printf '{"code":"%s","name":"%s","n":"%s","price":%s,"chg":%s,"pct":%s,"date":"%s","time":"%s","kind":"%s"}' \
+      "$code" "$lname" "$nh" "$price" "$chg" "$pct" "$date" "$tm" "$kind")
+    if [ -z "$out" ]; then out="$item"; else out="$out,$item"; fi
+  done < "$OUT_F"
+  printf '{"ok":1,"age":0,"mode":"%s","items":[%s]}\n' "$A" "$out"
+}
+
+case "$A" in
+  watch) ;;
+esac
+case "$QUERY_STRING" in
+  *a=cache*)
+    hdr
+    if [ -s "$CACHE" ]; then
+      printf '{"ok":1,"ttl":%s,"bytes":%s,"age":%s}\n' "$TTL" \
+        "$(wc -c < "$CACHE" | tr -d ' ')" "$(age_now)"
+    else
+      printf '{"ok":1,"ttl":%s,"bytes":0}\n' "$TTL"
+    fi
+    exit 0
+    ;;
+  *a=flush*)
+    rm -f "$CACHE" "$TS"
+    rmdir "$LOCK" 2>/dev/null
+    hdr
+    printf '{"ok":1,"msg":"行情缓存已清"}\n'
+    exit 0
+    ;;
+esac
+
+meta > "$META_F"
+LIST=$(cut -d'|' -f1 "$META_F" | grep . | tr '\n' ',' | sed 's/,$//')
+if [ -z "$LIST" ]; then
+  cleanup
+  hdr
+  printf '{"ok":1,"age":0,"mode":"%s","items":[]}\n' "$A"
+  exit 0
+fi
+
+if fresh && { [ "$FORCE" != "1" ] || [ "$(age_now)" -lt 15 ]; }; then
+  cleanup
+  hdr; serve_cache; exit 0
+fi
+
+if mkdir "$LOCK" 2>/dev/null; then
+  trap 'rmdir "$LOCK" 2>/dev/null; cleanup' EXIT INT TERM
+  curl -s -m 8 -H "Referer: https://finance.sina.com.cn" \
+    -H "User-Agent: $UA" "$URL/list=$LIST" 2>/dev/null > "$DATA_F"
+  if grep -q 'hq_str_' "$DATA_F" 2>/dev/null; then
+    parse > "$OUT_F"
+    build > "$CACHE.tmp" 2>/dev/null
+    if [ -s "$CACHE.tmp" ]; then
+      mv -f "$CACHE.tmp" "$CACHE"
+      date +%s > "$TS"
+      hdr; serve_cache
+    else
+      rm -f "$CACHE.tmp"
+      hdr
+      if [ -s "$CACHE" ]; then serve_cache; else printf '{"ok":0,"msg":"行情不可用"}\n'; fi
+    fi
+  else
+    # 上游无响应：有旧值先给旧值，不更新缓存时间戳，下次请求继续重试
+    hdr
+    if [ -s "$CACHE" ]; then serve_cache; else printf '{"ok":0,"msg":"行情源无响应"}\n'; fi
+  fi
+else
+  n=0
+  while [ $n -lt 3 ]; do
+    [ -s "$CACHE" ] && break
+    sleep 1
+    n=$((n + 1))
+  done
+  hdr
+  if [ -s "$CACHE" ]; then serve_cache; else printf '{"ok":0,"msg":"行情正在取数，请稍后刷新"}\n'; fi
+fi
