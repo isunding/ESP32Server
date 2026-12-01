@@ -83,6 +83,8 @@ a{color:var(--acc);text-decoration:none}
 }
 .nav a.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .nav a:hover{color:var(--fg)}
+/* 标题前的图标：与路由控制台首页同一套，<i> 只作容器（页签上不加图标） */
+.top h1 .hi{font-style:normal;font-size:15px;margin-right:6px}
 
 /* ---------- 容器 ---------- */
 .wrap{max-width:760px;margin:0 auto;padding:16px 14px 40px}
@@ -136,9 +138,8 @@ a{color:var(--acc);text-decoration:none}
 .tile .ico{
   width:46px;height:46px;flex:0 0 46px;border-radius:12px;display:flex;
   align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--line);
+  font-size:22px;line-height:1;
 }
-.tile .ico svg{width:22px;height:22px;stroke:var(--acc);fill:none;stroke-width:1.7;
-  stroke-linecap:round;stroke-linejoin:round}
 .tile b{display:block;font-size:15.5px;font-weight:600;margin-bottom:2px}
 .tile span{display:block;color:var(--fg2);font-size:12.5px;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}

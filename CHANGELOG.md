@@ -34,6 +34,9 @@
   主题开关，选择存 localStorage；主题以 `html[data-theme]` 承载，用属性选择器覆盖各页原生的
   `prefers-color-scheme` 规则
 - `deploy.py` 的 `iptv` 分支补传页面目录顶层的公共资源（`.js` / `.css`）
+- 板端页面标题前增加与路由控制台同一套图标：`ui.js` 的 `PAGES` 每项带 `icon`，
+  `mountTop()` 按当前路径取图标填进 `h1`；页签本身不加图标。`ota.html` 不在页签里，按路径单独取
+- 板端首页卡片的图标由线性 SVG 换成同一套 emoji，`.tile .ico` 改为按字号居中
 
 ### 变更
 - 控制台首页的订阅地址改为默认折叠，摘要行右侧显示展开 / 收起

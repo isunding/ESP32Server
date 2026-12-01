@@ -5,13 +5,14 @@
 
 var MR = (function () {
 
+  /* 页签与标题前的图标，与路由器控制台首页的卡片图标同一套 */
   var PAGES = [
-    { href: "/", title: "首页" },
-    { href: "/weather.html", title: "天气" },
-    { href: "/radio.html", title: "电台" },
-    { href: "/info.html", title: "本机" },
-    { href: "/ntp.html", title: "校时" },
-    { href: "/iptv.html", title: "直播" }
+    { href: "/", title: "首页", icon: "🏠" },
+    { href: "/weather.html", title: "天气", icon: "🌤" },
+    { href: "/radio.html", title: "电台", icon: "📻" },
+    { href: "/info.html", title: "本机", icon: "🖥" },
+    { href: "/ntp.html", title: "校时", icon: "🕒" },
+    { href: "/iptv.html", title: "直播", icon: "▶️" }
   ];
 
   function $(id) { return document.getElementById(id); }
@@ -158,12 +159,17 @@ var MR = (function () {
       return '<a class="' + on.trim() + '" href="' + p.href + '">' + p.title + "</a>";
     }).join("");
 
+    var icon = "";
+    for (var i = 0; i < PAGES.length; i++) {
+      if (PAGES[i].href === cur) { icon = PAGES[i].icon || ""; break; }
+    }
+
     var back = cur === "/" ? "" :
       '<a class="back" href="/" title="返回首页">‹</a>';
 
     var html =
       '<div class="top">' + back +
-      "<h1>" + esc(title) + "</h1>" +
+      "<h1>" + (icon ? '<i class="hi">' + icon + "</i>" : "") + esc(title) + "</h1>" +
       '<div class="st"><span class="dot" id="hDot"></span><span id="hIp">连接中…</span>' +
       '<button class="hbtn" id="hLed" type="button" data-on="0" ' +
       'aria-pressed="false" title="板载心跳">' + LED_SVG + "</button>" +
