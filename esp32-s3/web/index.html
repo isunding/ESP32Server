@@ -20,6 +20,16 @@
   .todaycard .ex{margin-top:9px;display:flex;align-items:center;justify-content:center;
     gap:6px;flex-wrap:wrap;font-size:11.5px}
   .todaycard .ex:empty{display:none}
+  /* 宜忌：来自 /api/almanac 的万年历，与 NTP 页同一套配色，字号按首页收小 */
+  .todaycard .yj{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);
+    display:grid;gap:6px;text-align:left}
+  .todaycard .yj .row{display:flex;align-items:flex-start;gap:8px}
+  .todaycard .yj .row b{flex:0 0 auto;width:20px;height:20px;border-radius:6px;font-size:11px;
+    font-weight:600;display:flex;align-items:center;justify-content:center}
+  .todaycard .yj .row.y b{background:rgba(63,185,80,.18);color:var(--ok)}
+  .todaycard .yj .row.j b{background:rgba(248,81,73,.16);color:var(--err)}
+  .todaycard .yj .row span{flex:1;min-width:0;font-size:12.5px;line-height:20px;
+    word-break:break-word}
   .todaycard .ex .tag{border-radius:999px;padding:2px 9px;font-size:11px}
   .todaycard .ex .tag.term{background:rgba(88,166,255,.14);color:var(--cold);
     border:1px solid rgba(88,166,255,.35)}
@@ -96,6 +106,10 @@
   <a class="todaycard" href="/ntp.html" id="todayCard" style="display:none">
     <div class="dt" id="tdDate">—</div>
     <div class="lu" id="tdLunar">—</div>
+    <div class="yj" id="tdYj" style="display:none">
+      <div class="row y"><b>宜</b><span id="tdYi"></span></div>
+      <div class="row j"><b>忌</b><span id="tdJi"></span></div>
+    </div>
     <div class="ex" id="tdExtra"></div>
   </a>
 
@@ -149,8 +163,8 @@ var TILES = [
   { key: "market", href: "/market.html", title: "行情", sub: "指数 · 汇率 · 自选股" },
   { key: "iptv", href: "/iptv.html", title: "IPTV 电视直播", sub: "频道列表 · 网页播放" },
   { key: "radio", href: "/radio.html", title: "电台", sub: "网络收音机 · 浏览器直连" },
-  { key: "info", href: "/info.html", title: "本机", sub: "固件 · 内存 · Flash · 文件" },
-  { key: "ntp", href: "/ntp.html", title: "NTP 时间校准服务", sub: "校时 · 上游 · 时区" },
+  { key: "info", href: "/info.html", title: "设备信息", sub: "固件 · 内存 · Flash · 文件" },
+  { key: "ntp", href: "/ntp.html", title: "NTP 校时", sub: "校时 · 上游 · 时区" },
 ];
 
 function renderTiles(subs) {
@@ -416,6 +430,26 @@ function renderHomeCal(c) {
   el.style.display = "block";
 }
 
+/* 宜忌：来自 /api/almanac 的万年历，与校时页同一套字段。
+ * 上游用 | 分隔，这里换成全角空格连排，条目多时靠卡片自身换行。 */
+function almList(s) {
+  if (!s || s === "无") return "无";
+  return String(s).split("|").filter(Boolean).join("　");
+}
+
+function renderHomeAlm(d) {
+  var yj = MR.$("tdYj");
+  if (!d || !d.ok || !d.alm) {
+    yj.style.display = "none";
+    MR.$("tdYi").textContent = "";
+    MR.$("tdJi").textContent = "";
+    return;
+  }
+  yj.style.display = "grid";
+  MR.$("tdYi").textContent = almList(d.alm.yi);
+  MR.$("tdJi").textContent = almList(d.alm.ji);
+}
+
 /* 取数刻意串行：板子是单线程 HTTP 服务，并发连接会被挤掉。
    顺序 = health（首屏必需）→ weather → status → services。
    每个接口在板子上都带 TTL 缓存，短时间内重复刷新不会再去问路由器。 */
@@ -455,6 +489,11 @@ MR.api("/api/home").then(function (h) {
     renderWx(wx);
     subs.weather = "实况 · 24 小时 · 7 天 · 空气";
   }
+  /* 万年历宜忌串在最后一条：按天缓存，命中后几乎不占连接与时间；
+     取不到就整行收起，不影响今日卡其余内容。 */
+  return MR.api("/api/almanac").then(renderHomeAlm).catch(function () {
+    renderHomeAlm(null);
+  });
 });
 </script>
 </body>
