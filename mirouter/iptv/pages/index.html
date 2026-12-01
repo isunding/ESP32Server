@@ -106,6 +106,17 @@ footer .copyright a:hover{text-decoration:underline}
 .st.ok em{color:#3fb950}
 .st.err .st-dot{background:#f85149;box-shadow:0 0 0 3px rgba(248,81,73,.18)}
 .st.err em{color:#f85149}
+
+/* API 状态：一格里一个接口，路径等宽显示，长路径省略不换行 */
+.apibar{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:8px}
+.api1{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.api1 .p{font:11.5px/1.35 ui-monospace,Menlo,Consolas,monospace;color:var(--fg);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.api1 .s{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;
+  color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.api1.ok .s .st-dot{background:#3fb950;box-shadow:0 0 0 3px rgba(63,185,80,.18)}
+.api1.err .s .st-dot{background:#f85149;box-shadow:0 0 0 3px rgba(248,81,73,.18)}
+.api1.err .s{color:#f85149}
 .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(16px);
   background:#1f2937;border:1px solid var(--line);padding:9px 18px;border-radius:9px;
   opacity:0;transition:.25s;pointer-events:none;font-size:13px}
@@ -210,15 +221,26 @@ footer .copyright a:hover{text-decoration:underline}
 </section>
 
 <section>
-  <h2>服务状态</h2>
-  <div class="status" id="statusBox">
-    <div class="st" data-k="udpxy"><span class="st-dot"></span><b>udpxy</b><i>:12123</i><em>检测中…</em></div>
-    <div class="st" data-k="r2h"><span class="st-dot"></span><b>rtp2httpd</b><i>:5140</i><em>检测中…</em></div>
-    <div class="st" data-k="ntp"><span class="st-dot"></span><b>NTP</b><i>:123</i><em>检测中…</em></div>
-    <div class="st" data-k="web"><span class="st-dot"></span><b>Web</b><i>:80/8088</i><em>检测中…</em></div>
-    <div class="st" data-k="channel"><span class="st-dot"></span><b>频道库</b><i>187 条</i><em>检测中…</em></div>
-    <div class="st" data-k="weather"><span class="st-dot"></span><b>天气</b><i>包河区</i><em>检测中…</em></div>
-  </div>
+  <details class="fold">
+    <summary>服务状态</summary>
+    <div class="status" id="statusBox">
+      <div class="st" data-k="udpxy"><span class="st-dot"></span><b>udpxy</b><i>:12123</i><em>检测中…</em></div>
+      <div class="st" data-k="r2h"><span class="st-dot"></span><b>rtp2httpd</b><i>:5140</i><em>检测中…</em></div>
+      <div class="st" data-k="ntp"><span class="st-dot"></span><b>NTP</b><i>:123</i><em>检测中…</em></div>
+      <div class="st" data-k="web"><span class="st-dot"></span><b>Web</b><i>:80/8088</i><em>检测中…</em></div>
+      <div class="st" data-k="channel"><span class="st-dot"></span><b>频道库</b><i>187 条</i><em>检测中…</em></div>
+      <div class="st" data-k="weather"><span class="st-dot"></span><b>天气</b><i>包河区</i><em>检测中…</em></div>
+    </div>
+  </details>
+</section>
+
+<section>
+  <details class="fold" id="apiFold">
+    <summary>API 状态</summary>
+    <div class="apibar" id="apiBar">
+      <div class="api1"><div class="p">展开后开始检测</div><div class="s">—</div></div>
+    </div>
+  </details>
 </section>
 
 <footer>
@@ -411,6 +433,101 @@ function checkStatus() {
 }
 checkStatus();
 setInterval(checkStatus, 60000);
+
+/* ================= API 状态 =================
+   全部走轻量参数：带 a=cache 的只读缓存状态，不触发上游取数；weather 用 a=config，
+   sysstat / iptv / ntpctl 用自身的状态分支。
+   只在展开时探测一次，60 秒内重复展开不重复请求。 */
+var APIS = [
+  ['/cgi-bin/sysstat', 'a=stat'],
+  ['/cgi-bin/weather', 'a=config'],
+  ['/cgi-bin/weatherhist', 'a=history'],
+  ['/cgi-bin/news', 'a=cache'],
+  ['/cgi-bin/quake', 'a=cache'],
+  ['/cgi-bin/usgs', 'a=cache'],
+  ['/cgi-bin/oil', 'a=cache'],
+  ['/cgi-bin/quote', 'a=cache'],
+  ['/cgi-bin/watch', 'a=codes'],
+  ['/cgi-bin/iptv', 'a=state'],
+  ['/cgi-bin/ntpctl', 'a=status']
+];
+var apiAt = 0, apiBusy = false;
+
+function apiNote(p, txt) {
+  try {
+    var d = JSON.parse(txt);
+    if (d && d.ok === 0) return d.msg || '不可用';
+    if (p === '/cgi-bin/watch') return ((d.codes || []).length) + ' 支自选';
+    if (d && d.cn) {
+      return '国内 ' + (d.cn.bytes || 0) + ' B · 全球 ' + (d.global ? d.global.bytes || 0 : 0) + ' B';
+    }
+    if (d && d.bytes !== undefined) {
+      return d.bytes + ' B · ' + (d.age !== undefined ? d.age + ' 秒' : '—');
+    }
+    if (d && d.counts) return (d.counts.all || 0) + ' 个频道';
+    if (d && d.running !== undefined) return d.running ? '运行中' : '未运行';
+    return '正常';
+  } catch (e) {
+    return txt.length + ' B';
+  }
+}
+
+function renderApis(list) {
+  document.getElementById('apiBar').innerHTML = list.map(function (a) {
+    return '<div class="api1 ' + (a.ok ? 'ok' : 'err') + '">' +
+      '<div class="p" title="' + a.path + '">' + a.path + '</div>' +
+      '<div class="s"><span class="st-dot"></span>' +
+      (a.ok ? a.ms + ' ms · ' + a.note : '不可达') + '</div></div>';
+  }).join('');
+}
+
+function runApis() {
+  apiBusy = true;
+  var out = [];
+  var i = 0;
+
+  function one(base, qs) {
+    var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+    function ms() {
+      var t = (window.performance && performance.now) ? performance.now() : Date.now();
+      return Math.round(t - t0);
+    }
+    fetch(base + '?' + qs, {cache: 'no-store'})
+      .then(function (r) { return r.text(); })
+      .then(function (txt) {
+        out.push({path: base, ok: txt.length > 2, ms: ms(), note: apiNote(base, txt)});
+      })
+      .catch(function () {
+        out.push({path: base, ok: false, ms: ms(), note: '不可达'});
+      })
+      .then(function () {
+        setTimeout(next, 0);   // 一次只发一个，别把 CGI 排满
+      });
+  }
+
+  function next() {
+    if (i >= APIS.length) {
+      apiBusy = false;
+      apiAt = Date.now();
+      renderApis(out);
+      return;
+    }
+    var it = APIS[i++];
+    one(it[0], it[1]);
+  }
+
+  next();
+}
+
+(function () {
+  var fold = document.getElementById('apiFold');
+  if (!fold) return;
+  fold.addEventListener('toggle', function () {
+    if (!fold.open || apiBusy) return;
+    if (apiAt && Date.now() - apiAt < 60000) return;
+    runApis();
+  });
+})();
 
 </script>
 <script src="/manage/nav.js" defer></script>
