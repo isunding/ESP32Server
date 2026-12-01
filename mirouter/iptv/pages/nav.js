@@ -12,14 +12,14 @@
 
   var KEY = "mg-theme";
   var TABS = [
-    ["/manage/", "控制台", "🛠"],
-    ["/manage/status/", "状态", "📊"],
-    ["/manage/channel/", "频道", "🎛"],
-    ["/manage/weather/", "天气", "🌤"],
-    ["/manage/news/", "新闻", "📰"],
-    ["/manage/quake/", "地震", "🌋"],
-    ["/manage/market/", "行情", "💹"],
-    ["/manage/ntp/", "校时", "🕒"]
+    ["/manage/", "首页"],
+    ["/manage/status/", "状态"],
+    ["/manage/channel/", "频道"],
+    ["/manage/weather/", "天气"],
+    ["/manage/news/", "新闻"],
+    ["/manage/quake/", "地震"],
+    ["/manage/market/", "行情"],
+    ["/manage/ntp/", "校时"]
   ];
 
   var CSS =
@@ -57,15 +57,16 @@
     ".mgnav .mg-th{display:flex;flex:0 0 auto;border:1px solid var(--line);border-radius:999px;" +
     "overflow:hidden;background:var(--bg3)}" +
     ".mgnav .mg-th button{appearance:none;border:0;background:transparent;color:var(--fg2);" +
-    "padding:4px 9px;font:inherit;font-size:12.5px;cursor:pointer;line-height:1.5}" +
+    "width:30px;padding:4px 0;font:inherit;font-size:13px;line-height:1.5;text-align:center;" +
+    "cursor:pointer}" +
     ".mgnav .mg-th button+button{border-left:1px solid var(--line)}" +
-    ".mgnav .mg-th button:hover{color:var(--fg)}" +
+    ".mgnav .mg-th button:hover{color:var(--fg);background:var(--bg2)}" +
     ".mgnav .mg-th button.on{background:var(--acc);color:#fff}" +
     "@media(max-width:560px){" +
     ".mgnav{padding:7px 10px;gap:8px}" +
     ".mgnav .mg-brand span{display:none}" +
     ".mgnav .mg-tabs a{padding:4px 9px;font-size:12.5px}" +
-    ".mgnav .mg-th button{padding:4px 7px;font-size:12px}" +
+    ".mgnav .mg-th button{width:27px;font-size:12px}" +
     "}";
 
   function store(v) {
@@ -119,8 +120,7 @@
     var cur = path();
     var tabs = TABS.map(function (t) {
       var on = t[0] === cur ? " on" : "";
-      return '<a class="' + on.trim() + '" href="' + t[0] + '">' +
-        '<i style="font-style:normal">' + t[2] + "</i>" + t[1] + "</a>";
+      return '<a class="' + on.trim() + '" href="' + t[0] + '">' + t[1] + "</a>";
     }).join("");
 
     var box = document.createElement("div");
@@ -130,9 +130,9 @@
       "<span>路由控制台</span></a>" +
       '<div class="mg-tabs">' + tabs + "</div>" +
       '<div class="mg-th">' +
-      '<button type="button" data-m="light" title="亮色">☀ 亮</button>' +
-      '<button type="button" data-m="dark" title="暗色">🌙 暗</button>' +
-      '<button type="button" data-m="auto" title="跟随系统">🖥 跟随</button>' +
+      '<button type="button" data-m="light" title="亮色" aria-label="亮色">☀</button>' +
+      '<button type="button" data-m="dark" title="暗色" aria-label="暗色">🌙</button>' +
+      '<button type="button" data-m="auto" title="跟随系统" aria-label="跟随系统">🖥</button>' +
       "</div>";
 
     var st = document.createElement("style");
@@ -140,6 +140,23 @@
     document.head.appendChild(st);
 
     document.body.insertBefore(box, document.body.firstChild);
+
+    /* 首页 body 自带上下内边距，顶栏会缩进一截、露不出通栏。
+       把上内边距归零、左右内边距用负外边距抵掉，顶栏就贴着视口边缘。 */
+    var cs = window.getComputedStyle ? getComputedStyle(document.body) : null;
+    if (cs) {
+      var pt = parseFloat(cs.paddingTop) || 0;
+      var pl = parseFloat(cs.paddingLeft) || 0;
+      var pr = parseFloat(cs.paddingRight) || 0;
+      if (pt > 0 || pl > 0 || pr > 0) {
+        if (pt > 0) document.body.style.paddingTop = "0px";
+        /* 负外边距要把 width:100% 放开，否则右边界会溢出、出现横向滚动条 */
+        if (pl > 0 || pr > 0) box.style.width = "auto";
+        if (pl > 0) box.style.marginLeft = -pl + "px";
+        if (pr > 0) box.style.marginRight = -pr + "px";
+        box.style.marginBottom = "16px";
+      }
+    }
 
     box.querySelector(".mg-th").addEventListener("click", function (e) {
       var b = e.target.closest ? e.target.closest("button") : null;
