@@ -1037,7 +1037,7 @@ function drawChart(host, o) {
         var isBar = s.type === "bar";
         var dy = s.labelBelow ? 13 : (isBar ? -5 : -7);
         var tx = svgEl("text", {
-          x: X(i), y: YF(v) + dy,
+          x: X(i), y: YF(v) + dy, "text-anchor": "middle",
           "font-size": s.labelSize || 10.5, "font-weight": 600,
           fill: s.labelColor || s.color,
           "paint-order": "stroke", stroke: "var(--bg2)", "stroke-width": 2.5,
