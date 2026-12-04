@@ -49,11 +49,17 @@ fetch() {
     "https://$W_HOST$1" 2>/dev/null | gzip -d 2>/dev/null
 }
 
-# air / alert 接口偶发空响应，重试一次；失败才回落空值
-fetch2() {
-  r=$(fetch "$1")
-  [ -n "$r" ] || r=$(fetch "$1")
-  printf '%s' "$r"
+# 旧缓存里某个顶层字段的原始 JSON 片段。缓存由本脚本按固定键序生成
+# （…,"air":X,"airh":Y,"aird":Z}），因此可以按「下一个键名」截断取值。
+# 取不到返回空串。
+old_seg() {
+  [ -s "$CACHE" ] || return 0
+  awk -v k="\"$1\":" -v n="$2" '
+    { i = index($0, k); if (!i) exit
+      s = substr($0, i + length(k))
+      if (n != "") { j = index(s, n); if (j) s = substr(s, 1, j - 1) }
+      else sub(/}$/, "", s)
+      printf "%s", s }' "$CACHE" 2>/dev/null
 }
 
 case "$(gp a)" in
@@ -113,10 +119,10 @@ data|"")
   H=$(fetch "/v7/weather/24h?location=$W_LOC")
   D=$(fetch "/v7/weather/7d?location=$W_LOC")
   I=$(fetch "/v7/indices/1d?location=$W_LOC&type=1,2,3,4,5,6,8,9,10,14")
-  A=$(fetch2 "/airquality/v1/current/$W_LAT/$W_LON")
-  AH=$(fetch2 "/airquality/v1/hourly/$W_LAT/$W_LON")
-  AD=$(fetch2 "/airquality/v1/daily/$W_LAT/$W_LON")
-  W1=$(fetch2 "/weatheralert/v1/current/$W_LAT/$W_LON")
+  A=$(fetch "/airquality/v1/current/$W_LAT/$W_LON")
+  AH=$(fetch "/airquality/v1/hourly/$W_LAT/$W_LON")
+  AD=$(fetch "/airquality/v1/daily/$W_LAT/$W_LON")
+  W1=$(fetch "/weatheralert/v1/current/$W_LAT/$W_LON")
   W7=$(fetch "/v7/warning/now?location=$W_LOC")
   case "$W1" in
     *'"alerts"'*) W="$W1" ;;
@@ -128,6 +134,15 @@ data|"")
   [ -n "$D" ] || D='{"code":"-1","daily":[]}'
   [ -n "$I" ] || I='{"code":"-1","daily":[]}'
   [ -n "$W" ] || W='{"code":"-1","warning":[],"alerts":[]}'
+
+  # 空气三路：空响应与错误报文都不写入本轮，沿用旧缓存里的同一段。
+  # 判断依据是正常报文必有的顶层键；首次运行没有旧缓存才回落空结构。
+  case "$A" in *'"indexes"'*) ;; *) A="" ;; esac
+  case "$AH" in *'"hours"'*) ;; *) AH="" ;; esac
+  case "$AD" in *'"days"'*) ;; *) AD="" ;; esac
+  [ -n "$A" ] || A=$(old_seg air ',"airh":')
+  [ -n "$AH" ] || AH=$(old_seg airh ',"aird":')
+  [ -n "$AD" ] || AD=$(old_seg aird '')
   [ -n "$A" ] || A='{"indexes":[],"pollutants":[]}'
   [ -n "$AH" ] || AH='{"hours":[]}'
   [ -n "$AD" ] || AD='{"days":[]}'
