@@ -37,7 +37,7 @@
     "tz": 8
   },
   "poll": {
-    "_说明": "缓存 TTL；news_tick_ms 为新闻定时补采周期，news_pages 为每次最多翻页数；usgs_ms 为 USGS 地震缓存，oil_ms / almanac_ms 为油价与万年历缓存（均仅 S3）",
+    "_说明": "缓存 TTL；news_tick_ms 为新闻定时补采周期，news_pages 为每次最多翻页数；quake_tick_ms 为地震定时补采周期；usgs_ms 为 USGS 地震缓存，oil_ms / almanac_ms 为油价与万年历缓存（均仅 S3）",
     "weather_ms": 600000,
     "weatherhist_ms": 43200000,
     "channels_ms": 300000,
@@ -45,6 +45,7 @@
     "news_tick_ms": 3600000,
     "news_pages": 6,
     "quake_ms": 10800000,
+    "quake_tick_ms": 10800000,
     "usgs_ms": 1800000,
     "oil_ms": 86400000,
     "almanac_ms": 86400000

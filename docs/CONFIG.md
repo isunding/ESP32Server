@@ -64,7 +64,8 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
     "weatherhist_ms": 43200000,     // 过去 7 天历史缓存 TTL（12 小时）
     "channels_ms": 300000,          // 频道库缓存 TTL
     "news_ms": 300000,              // 新闻电报 TTL（仅 S3）
-    "quake_ms": 10800000            // 地震 TTL（3 小时，仅 S3）
+    "quake_ms": 10800000,           // 地震 TTL（3 小时，仅 S3）
+    "quake_tick_ms": 10800000       // 地震定时补采周期（3 小时，仅 S3）
   },
 
   "led": {
@@ -150,6 +151,11 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
 向前，直到追平上次采集时刻或达到 `news_pages`（默认 6 页）。翻页请求经
 路由器 CGI 的 `?a=page&last_time=<秒>` 转发，不进入首页缓存。调大
 `news_pages` 可覆盖更长的历史空档，取数耗时随之增加。
+
+地震按 `quake_tick_ms`（默认 3 小时）定时补采国内与全球两份 CSV，做法与新闻相同：
+到点只置补刷标记，取数在主循环里完成，因此不需要有人打开页面。USGS 的 TTL 只有
+30 分钟，仍按「有请求且过期」的路径补，不跟随这个周期。手动刷新（`?force=1`）
+会先清路由器缓存再取数，与定时补采互不替代。
 
 ### `router.aux_port`
 
