@@ -1018,12 +1018,18 @@ $("magChips").addEventListener("click", function (e) {
 });
 
 $("btnRefresh").addEventListener("click", function () {
-  $("updAt").textContent = "刷新中…";
-  load(true);
+  $("updAt").textContent = "取数中…";
+  load(true).then(function () {
+    /* 板端把取数交给主循环：这次响应多半还是旧条目，隔几秒再读一遍，
+       把刚落盘的新行取回来，免得点一次看不出变化 */
+    setTimeout(function () { load(false); }, 3000);
+  });
 });
 
 load(false);
-setInterval(function () { load(true); }, 10800000);   // 3 小时自动刷
+/* 板端按 poll.quake_tick_ms（默认 3 小时）定时补采，这里只重读本地 CSV，
+   不再额外打一次上游 */
+setInterval(function () { load(false); }, 10800000);
 
 /* 回到顶部：超过一屏才出现，避免与首屏内容抢位置。
    按钮写在脚本之前，正常路径直接取到；万一被挪到脚本之后，等 DOM 就绪再挂，

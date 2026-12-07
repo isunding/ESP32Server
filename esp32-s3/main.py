@@ -159,7 +159,8 @@ DEFAULT_CFG = {
     "poll": {"weather_ms": 600000, "weatherhist_ms": 43200000,
              "channels_ms": 300000, "news_ms": 3600000,
              "news_tick_ms": 3600000, "news_pages": 6,
-             "quake_ms": 10800000, "usgs_ms": 1800000,
+             "quake_ms": 10800000, "quake_tick_ms": 10800000,
+             "usgs_ms": 1800000,
              "oil_ms": 86400000, "almanac_ms": 86400000},
     # 板载指示灯：低亮度心跳（on=0 为彻底关闭）
     "led": {"on": 1, "kind": "np", "pin": 48, "color": [0, 10, 0],
@@ -200,7 +201,9 @@ P_NEWS = "/cgi-bin/news?a=list"
 P_NEWS_PAGE = "/cgi-bin/news?a=page&last_time=%d"
 P_QUAKE = "/cgi-bin/quake?a=list"
 P_QUAKE_GLOBAL = "/cgi-bin/quake?a=global"
+P_QUAKE_FLUSH = "/cgi-bin/quake?a=flush"
 P_USGS = "/cgi-bin/usgs?a=list"
+P_USGS_FLUSH = "/cgi-bin/usgs?a=flush"
 P_OIL = "/cgi-bin/oil?a=list"
 P_ALMANAC = "/cgi-bin/almanac?a=list"
 
@@ -769,6 +772,7 @@ class App:
         self.news_last_ctime = 0
         self.t_news = 0
         self.quake_due = False
+        self.t_quake = 0
         self.quake_ts = 0
         self.quake_fail_ts = 0
         self.quake_ids = set()
@@ -1971,9 +1975,23 @@ class App:
             prefix, ttl = "usgs", "usgs_ms"
         else:
             prefix, ttl = "quake", "quake_ms"
+        # 手动刷新要真的问到上游：路由器 CGI 自带 15~30 分钟缓存，只把板端标脏
+        # 等于再读回同一份 JSON，连点几次也不会有新条目。a=flush 只删 /tmp 里的
+        # 缓存文件、不发上游请求，代价比一次普通取数小；真正取数仍交给主循环，
+        # 不占这次请求的等待时间。
+        if req.arg("force") == "1":
+            self._flush_quake(prefix)
         # 统计随列表一起返回，页面不用再发一次请求；等待取数时也能先画出空图
         return self._h_daily(prefix, ttl, QUAKE_ROWS_MAX, req,
                              {"stat": self._csv_stats(prefix)})
+
+    def _flush_quake(self, prefix):
+        """清掉路由器那份上游缓存；失败只记日志，不影响本次照常吐旧数据。"""
+        path = P_USGS_FLUSH if prefix == "usgs" else P_QUAKE_FLUSH
+        try:
+            self.api_aux.get_json(path, 1024)
+        except Exception as e:
+            print("[quake] flush", prefix, e)
 
     def _fetch_oil(self):
         """油价：整份响应只保留价格字段，省份与调价日期一并带上。"""
@@ -2562,13 +2580,25 @@ class App:
             if self.svc_due:
                 self.svc_due = False
                 self.poll_services()
+            # 定时补采：新闻按 news_tick_ms（默认 1 小时），地震按 quake_tick_ms
+            # （默认 3 小时）。到点只置标记，取数在主循环里串行做，不依赖是否有人
+            # 打开页面。地震同时置国内与全球；USGS 的 TTL 只有 30 分钟，仍按
+            # 「有人请求且过期」的路径补，不跟随这个周期。
             news_tick = self.cfg["poll"].get("news_tick_ms", 3600000)
-            # 时钟判断放最后：多数轮次前两个条件就不成立，免得每轮都调 localtime
-            if (news_tick and (self.t_news == 0 or
-                               time.ticks_diff(now, self.t_news) >= news_tick)
-                    and _clock_ok()):
-                self.t_news = now
-                self.news_due = True
+            quake_tick = self.cfg["poll"].get("quake_tick_ms", 10800000)
+            news_hit = bool(news_tick) and (self.t_news == 0 or
+                                            time.ticks_diff(now, self.t_news) >= news_tick)
+            quake_hit = bool(quake_tick) and (self.t_quake == 0 or
+                                              time.ticks_diff(now, self.t_quake) >= quake_tick)
+            # 时钟判断放最后：多数轮次两个周期都没到，免得每轮都调 localtime
+            if (news_hit or quake_hit) and _clock_ok():
+                if news_hit:
+                    self.t_news = now
+                    self.news_due = True
+                if quake_hit:
+                    self.t_quake = now
+                    self.quake_due = True
+                    self.quakeg_due = True
             if self.news_due:
                 self.refresh_news()
             if self.quake_due:
