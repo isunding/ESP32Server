@@ -153,7 +153,8 @@ DEFAULT_CFG = {
     "ntp": {
         "upstream": ["ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org"],
         "sync_ms": 1800000,   # 30 分钟同步一次
-        "tz": 8,              # 时区小时数，+8 = 北京时间
+        "tz": 8,              # 时区整点小时数（兼容字段，读取以 tz_min 为准）
+        "tz_min": 480,        # 时区分钟数，+480 = 北京时间
     },
     # 缓存 TTL；news_tick_ms 为新闻的定时补采周期（S3）。
     "poll": {"weather_ms": 600000, "weatherhist_ms": 43200000,
@@ -800,7 +801,7 @@ class App:
         self.ready_ms = 0           # boot 到 Web 就绪的耗时，本机信息页展示
 
         # NTP：ESP32 本机做服务端，上游走公网 NTP
-        self.tz_off = int(self.cfg["ntp"].get("tz", 8)) * 3600
+        self.tz_off = self._tz_min() * 60
         self.t_ntp = 0
         self.ntp_sync_now = 0
         self.ntp_srv_on = True
@@ -909,11 +910,22 @@ class App:
             print("[weather] fail", e, self.api.last_err)
 
     # ---------------- NTP ----------------
+    def _tz_min(self):
+        """时区分钟数。新配置存 tz_min，旧配置只有 tz（整点小时）时换算。"""
+        ntp = self.cfg["ntp"]
+        v = ntp.get("tz_min")
+        if v is None:
+            v = int(ntp.get("tz", 8)) * 60
+        return int(v)
+
     def sync_time(self):
         """按配置的顺序向公网 NTP 服务器取时，并记录结果。"""
         up = self.cfg["ntp"].get("upstream") or ["ntp.aliyun.com"]
         try:
-            res = ntpsync.sync(up, tz_off=self.tz_off, timeout=4)
+            # yield_cb 必须传：等待应答期间每 20ms 回一次 poll，
+            # 否则单线程主循环整段停住，页面表现为「卡死 / 按钮没反应」
+            res = ntpsync.sync(up, tz_off=self.tz_off, timeout=4,
+                               yield_cb=self.web.poll)
             print("[ntp] sync", "ok:" + str(res.get("host")) if res.get("ok")
                   else ("fail:" + str(res.get("err"))),
                   "delay=", res.get("delay"), "offset=", res.get("offset"))
@@ -1502,6 +1514,7 @@ class App:
 
     def h_ntp(self, req):
         """NTP 页：本机服务状态 + 上游配置 + 同步记录。"""
+        tzm = self._tz_min()
         try:
             ip = self.net.ip()
         except Exception:
@@ -1519,7 +1532,8 @@ class App:
             },
             "upstream": self.cfg["ntp"].get("upstream") or [],
             "sync_ms": self.cfg["ntp"].get("sync_ms", 1800000),
-            "tz": int(self.cfg["ntp"].get("tz", 8)),
+            "tz": tzm // 60 if tzm >= 0 else -((-tzm) // 60),   # 兼容旧页面
+            "tz_min": tzm,
             "sync": ntpsync.snapshot(),
         })
 
@@ -1565,14 +1579,18 @@ class App:
             return httpsrv.json_resp({"ok": 1, "msg": "同步间隔已保存"})
 
         if act == "tz":
+            # 按整数分钟校验：页面下拉以分钟为单位（含 :30 / :45 的时区），
+            # 只按小时判断会把 480 当成越界。
             try:
-                tz = int(val)
+                tzm = int(val)
             except ValueError:
-                return httpsrv.json_resp({"ok": 0, "msg": "时区必须是整数小时"}, 400)
-            if tz < -12 or tz > 14:
+                return httpsrv.json_resp({"ok": 0, "msg": "时区必须是整数分钟"}, 400)
+            if tzm < -720 or tzm > 840:
                 return httpsrv.json_resp({"ok": 0, "msg": "时区超出范围"}, 400)
-            self.cfg["ntp"]["tz"] = tz
-            self.tz_off = tz * 3600
+            self.cfg["ntp"]["tz_min"] = tzm
+            # 兼容字段：只认 tz 的旧配置与旧脚本仍能读到整点小时
+            self.cfg["ntp"]["tz"] = tzm // 60 if tzm >= 0 else -((-tzm) // 60)
+            self.tz_off = tzm * 60
             save_cfg(self.cfg)
             self.ntp_sync_now = 1
             return httpsrv.json_resp({"ok": 1, "msg": "时区已保存，正在重新同步"})
