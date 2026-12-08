@@ -57,7 +57,8 @@ as "unchanged" and keeps the current value.
   "ntp": {
     "upstream": ["ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org"],
     "sync_ms": 1800000,             // sync interval, 30 minutes
-    "tz": 8                         // time zone in hours
+    "tz_min": 480,                  // time zone in minutes, +480 = UTC+8
+    "tz": 8                         // legacy: whole hours, used only when tz_min is absent
   },
 
   "poll": {
@@ -132,7 +133,9 @@ page; everything else keeps working.
 
 The device also runs an NTP server on UDP 123, with `upstream` as its public time sources.
 
-`tz` is in hours and accepts fractions: `8` is UTC+8, `5.5` is UTC+5:30, `-5` is UTC-5.
+`tz_min` is in minutes, range -720 to 840: `480` is UTC+8, `330` is UTC+5:30, `-300` is UTC-5.
+A legacy config with only `tz` (whole hours) is converted by multiplying it by 60; when both
+keys exist, `tz_min` wins. Changing the time zone re-syncs immediately.
 
 ### `poll`
 

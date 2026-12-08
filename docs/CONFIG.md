@@ -56,7 +56,8 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
   "ntp": {
     "upstream": ["ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org"],
     "sync_ms": 1800000,             // 同步间隔，30 分钟
-    "tz": 8                         // 时区小时数
+    "tz_min": 480,                  // 时区分钟数，+480 = UTC+8
+    "tz": 8                         // 兼容字段：整点小时，仅在缺 tz_min 时使用
   },
 
   "poll": {
@@ -129,7 +130,9 @@ cp esp32-s3/config.example.json esp32-s3/config.json    # ESP32-S3
 
 设备同时作为 NTP 服务端监听 UDP 123，`upstream` 为其公网时间源。
 
-`tz` 单位为小时，支持小数：`8` 为 UTC+8，`5.5` 为 UTC+5:30，`-5` 为 UTC-5。
+`tz_min` 单位为分钟，取值 -720 ~ 840：`480` 为 UTC+8，`330` 为 UTC+5:30，`-300` 为 UTC-5。
+旧配置只有 `tz`（整点小时）时按其乘 60 换算，两者同时存在以 `tz_min` 为准。
+修改时区后设备会立即重新同步。
 
 ### `poll`
 

@@ -263,7 +263,7 @@ height. Stats travel with the list response, so the page needs no second request
 USGS is a plain-text CSV source (`time,latitude,longitude,depth,mag,...,id,...,place`).
 Parsed into the same 7 columns as the other quake sources and persisted per day, so the page
 only has to switch the source prefix. Upstream times are UTC and are converted to local time
-using `ntp.tz` before persisting.
+using `ntp.tz_min` (minutes) before persisting.
 
 Day files are named by local date, and the system year is validated before both fetching and
 pruning. After a power cycle, `localtime` sits in the year 2000 until NTP completes: writing
