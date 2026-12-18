@@ -7,7 +7,9 @@ case "$base" in
 esac
 
 code=$(curl -s -o /dev/null -m 4 -w '%{http_code}' "http://127.0.0.1:$base/status" 2>/dev/null)
-body=$(curl -s -m 4 "http://127.0.0.1:$base/status" 2>/dev/null | head -c 200)
+# udpxy 的 /status 前 200 字节全是内联 CSS，服务名要到更后面才出现，
+# 只看前 200 字节会一律落成 unknown。取前 4 KB 足够覆盖两种服务的标识。
+body=$(curl -s -m 4 "http://127.0.0.1:$base/status" 2>/dev/null | head -c 4096)
 
 # 判断服务类型
 if printf '%s' "$body" | grep -qi 'udpxy'; then

@@ -505,13 +505,20 @@ class HttpSrv:
             conn.send(mv[i:i + 1024])
 
     def _send_from_file(self, conn, req, resp):
+        """把一个或多个文件按顺序流式发出（多个时 Content-Length 取总和）。
+
+        多文件用于 CSV 导出（按天分文件各一天），一次响应拼成一个文件，
+        不必在内存里把全年明细拼成整串。resp.file 为路径字符串或路径列表。
+        """
         import os
-        try:
-            size = os.stat(resp.file)[6]
-            f = open(resp.file, "rb")
-        except Exception:
-            self._send(conn, req, text(404, "missing " + resp.file))
-            return
+        names = resp.file if isinstance(resp.file, (list, tuple)) else [resp.file]
+        size = 0
+        for name in names:
+            try:
+                size += os.stat(name)[6]
+            except Exception:
+                self._send(conn, req, text(404, "missing " + name))
+                return
         head = "HTTP/1.1 200 OK\r\n"
         head += "Content-Type: " + resp.ctype + "\r\n"
         head += "Content-Length: %d\r\n" % size
@@ -520,18 +527,24 @@ class HttpSrv:
         head += "Connection: close\r\n\r\n"
         conn.send(head.encode())
         try:
-            while True:
-                buf = f.read(1024)
-                if not buf:
+            for name in names:
+                try:
+                    f = open(name, "rb")
+                except Exception:
                     break
-                conn.send(buf)
+                try:
+                    while True:
+                        buf = f.read(1024)
+                        if not buf:
+                            break
+                        conn.send(buf)
+                finally:
+                    try:
+                        f.close()
+                    except Exception:
+                        pass
         except Exception:
             pass
-        finally:
-            try:
-                f.close()
-            except Exception:
-                pass
 
     def _send_static(self, conn, req, filename):
         accept = req.headers.get("accept-encoding", "")

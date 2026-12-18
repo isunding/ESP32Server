@@ -450,7 +450,7 @@ def _api_ntp_post(c, req):
             return
         for h in hosts:
             for ch in h:
-                if not (ch.isalnum() or ch in ".:-"):
+                if ch not in HOST_CHARS:
                     _send(c, "200 OK", "application/json",
                           '{"ok":0,"msg":"地址格式不合法"}')
                     return
@@ -577,6 +577,9 @@ def _send_head(c, code, ctype, length, extra=""):
     c.send(("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
             "Cache-Control: no-store\r\nConnection: close\r\n%s\r\n"
             % (code, ctype, length, extra)).encode())
+
+
+HOST_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_"
 
 
 def _send(c, code, ctype, body, extra=""):

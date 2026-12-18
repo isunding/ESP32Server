@@ -36,7 +36,7 @@ def set_root(board_dir, repo=None):
 
 # 与 main.py 的 OTA_MODULES 保持一致：板子只接受这些文件名
 MODULES = ("boot.py", "main.py", "httpsrv.py", "netmgr.py",
-           "ntpsrv.py", "ntpsync.py", "rap.py", "cncal.py")
+           "ntpsrv.py", "ntpsync.py", "rap.py", "cncal.py", "env.py")
 
 # 先传页面、再传模块，boot.py / main.py 最后：中途失败时启动链仍是完整的
 TAIL = ("boot.py", "main.py")

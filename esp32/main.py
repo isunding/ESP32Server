@@ -4,7 +4,7 @@
 定位：路由器 CGI 的消费者 + 展示终端。不做组播转发，视频流由
 浏览器直连路由器 5140 端口，MCU 只出页面和 API。
 
-功能页：天气 / 行情 / 状态 / 流量 / NTP / IPTV（无告警）
+功能页：天气 / 行情 / 状态 / 流量 / IPTV（无告警）
 """
 
 import gc
@@ -20,9 +20,6 @@ except ImportError:      # PC 上的单测桩没有 Pin
 import netmgr
 import httpsrv
 import rap
-import ntpsrv
-import ntpsync
-import cncal
 
 # 导入完成后的剩余堆：这是判断「模块占了多少 RAM」最直接的数字。
 # 用 .mpy 部署时这一行会比 .py 明显高（省掉 lexer/parser 的临时分配）。
@@ -116,15 +113,9 @@ DEFAULT_CFG = {
         "ap_pass": "12345678",
     },
     "router": {"host": "10.0.0.1", "port": 80, "r2h_port": 5140, "udpxy_port": 12123},
-    "ntp": {
-        "upstream": ["ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org"],
-        "sync_ms": 1800000,   # 30 分钟同步一次
-        "tz": 8,              # 时区整点小时数（兼容字段，读取以 tz_min 为准）
-        "tz_min": 480,        # 时区分钟数，+480 = 北京时间
-    },
     # 只留「缓存 TTL」：数据多久算过期。没有任何周期性后台采集了。
     "poll": {"weather_ms": 600000, "weatherhist_ms": 43200000,
-             "channels_ms": 300000},
+             "channels_ms": 300000, "news_ms": 600000, "quake_ms": 1800000},
     # 板载蓝灯：启动时常亮，就绪后按此节奏心跳（0 = 关闭，就绪后熄灭）
     "led": {"on": 1, "period_ms": 2000, "pulse_ms": 70},
     # 联网小功能：行情页（指数 + 汇率）。默认「打开行情页且缓存过期」才联网一次，
@@ -153,9 +144,12 @@ P_WEATHER = "/cgi-bin/weather?a=data"
 P_WEATHER_FLUSH = "/cgi-bin/weather?a=flush"
 P_WHIST = "/cgi-bin/weatherhist?a=history"
 P_CHANNELS = "/cgi-bin/iptv?a=list"
-P_SVC = "/cgi-bin/svcstat?port=%d"
-P_NTP = "/cgi-bin/ntpctl?a=status"
 
+P_NEWS = "/cgi-bin/news?a=list"
+P_QUAKE = "/cgi-bin/quake?a=list"
+
+NEWS_FILE = "news.json"          # 新闻只留最新一份快照，按天累积的历史不要
+QUAKE_FILE = "quake.json"        # 地震同上
 WEATHER_FILE = "weather.json"   # 天气太大，落盘后由 HTTP 层流式吐出
 WHIST_FILE = "whist.json"        # 过去 7 天历史（约 34KB），同样落盘
 CHANNELS_FILE = "channels.json"  # 频道库 18KB，同样落盘，避免 24KB 连续堆
@@ -204,11 +198,15 @@ def save_watch(items):
         return False
 
 
+# MicroPython 的 str 没有 isalnum()，字符集白名单直接用成员判断
+_URL_OK = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+
+
 def q(s):
     """最小 URL 编码（MicroPython 的 urllib 在不同固件上可用性不一致）。"""
     out = ""
     for ch in s:
-        if ch.isalnum() or ch in "-._~":
+        if ch in _URL_OK:
             out += ch
         else:
             out += "%%%02X" % ord(ch)
@@ -333,10 +331,9 @@ def rate_of(prev, cur, dt_ms):
 
 
 def local_ymd():
-    """RTC 里的本地日期（NTP 同步时已把时区偏移算进去）。
+    """RTC 里的本地日期。
 
-    还没同步过时间时 RTC 停在 2000 年附近，这种年份直接当无效，
-    否则农历会按 2000 年的表去查，显示出的干支/节气全是错的。
+    还没同步过时间时 RTC 停在 2000 年附近，这种年份直接当无效。
     """
     try:
         t = time.localtime()
@@ -372,9 +369,6 @@ class App:
         self.clients = {"devices": [], "leases": [], "arp": []}
         self.clients_ts = 0         # 上次成功取到终端列表的时刻（ticks_ms）
         self.clients_due = False    # 需要后台补刷（h_clients 先吐旧数据，不等 CGI）
-        self.svc_cache = None       # 转发引擎状态（两个 CGI，缓存住别每次都打）
-        self.svc_ts = 0
-        self.svc_due = False
         self.weather_size = 0
         self.hist_size = 0
         self.hist_ts = 0            # 上次成功取到历史的时刻（ticks_ms）
@@ -385,6 +379,13 @@ class App:
         self.channels_due = False   # 需要后台补刷（h_channels 只吐旧文件，不阻塞）
         self.wx = {}
         self.wx_force = False      # force 刷新：主循环后台重取
+        # 新闻 / 地震：只存最新一份，先吐快照再由主循环刷新
+        self.news_ts = 0
+        self.news_due = False
+        self.news_fail_ts = 0
+        self.quake_ts = 0
+        self.quake_due = False
+        self.quake_fail_ts = 0
         self.reachable = None
         self.quote = None           # 行情缓存（几百字节）
         self.quote_ts = 0
@@ -396,14 +397,6 @@ class App:
         self.t_wifi = 0
         self.reboot_at = 0
         self.ready_ms = 0           # boot 到 Web 就绪的耗时，本机信息页展示
-
-        # NTP：ESP32 本机做服务端，上游走公网 NTP
-        self.tz_off = self._tz_min() * 60
-        self.t_ntp = 0
-        self.ntp_sync_now = 0
-        self.ntp_srv_on = True
-        self.ntp_up = None
-        self.cal_warm = False       # 农历年度表是否已预热
 
     # ---------------- 采集（只在有人请求时触发） ----------------
     def poll_status(self):
@@ -476,31 +469,6 @@ class App:
             self.wx = None
             print("[weather] fail", e, self.api.last_err)
 
-    # ---------------- NTP ----------------
-    def _tz_min(self):
-        """时区分钟数。新配置存 tz_min，旧配置只有 tz（整点小时）时换算。"""
-        ntp = self.cfg["ntp"]
-        v = ntp.get("tz_min")
-        if v is None:
-            v = int(ntp.get("tz", 8)) * 60
-        return int(v)
-
-    def sync_time(self):
-        """按配置的顺序向公网 NTP 服务器取时，并记录结果。"""
-        up = self.cfg["ntp"].get("upstream") or ["ntp.aliyun.com"]
-        try:
-            # yield_cb 必须传：等待应答期间每 20ms 回一次 poll，
-            # 否则单线程主循环整段停住，页面表现为「卡死 / 按钮没反应」
-            res = ntpsync.sync(up, tz_off=self.tz_off, timeout=4,
-                               yield_cb=self.web.poll)
-            print("[ntp] sync", "ok:" + str(res.get("host")) if res.get("ok")
-                  else ("fail:" + str(res.get("err"))),
-                  "delay=", res.get("delay"), "offset=", res.get("offset"))
-            return res
-        except Exception as e:
-            print("[ntp] sync err", e)
-            return None
-
     # ---------------- 路由 ----------------
     def setup_routes(self):
         w = self.web
@@ -511,8 +479,9 @@ class App:
         w.serve_file("/info.html", "www/info.html")
         w.serve_file("/radio.html", "www/radio.html")
         w.serve_file("/market.html", "www/market.html")
-        w.serve_file("/ntp.html", "www/ntp.html")
         w.serve_file("/iptv.html", "www/iptv.html")
+        w.serve_file("/news.html", "www/news.html")
+        w.serve_file("/quake.html", "www/quake.html")
         # 资源
         w.serve_file("/theme.css", "www/theme.css")
         w.serve_file("/ui.js", "www/ui.js")
@@ -525,45 +494,13 @@ class App:
         w.route("GET", "/api/weather", self.h_weather)
         w.route("GET", "/api/weatherhist", self.h_weatherhist)
         w.route("GET", "/api/channels", self.h_channels)
-        w.route("GET", "/api/services", self.h_services)
-        w.route("GET", "/api/ntp", self.h_ntp)
-        w.route("GET", "/api/calendar", self.h_calendar)
+        w.route("GET", "/api/news", self.h_news)
+        w.route("GET", "/api/quake", self.h_quake)
         w.route("GET", "/api/quote", self.h_quote)
         w.route("GET", "/api/watch", self.h_watch)
         w.route("POST", "/api/watch", self.h_watch_action)
-        w.route("POST", "/api/ntp", self.h_ntp_action)
         w.route("GET", "/api/config", self.h_get_cfg)
         w.route("POST", "/api/config", self.h_set_cfg)
-
-    def poll_services(self):
-        """探两个转发引擎：借路由器上的 svcstat 反代探测，绕开跨域。
-
-        两次 CGI（各 1.1~1.6 秒）很贵，所以结果缓存 60 秒，且一律先吐旧值、
-        后台再补刷——首页每打开一次就要问两遍路由器的话，单线程主循环会被
-        按住两三秒，这正是「开几个页面就卡死」的帮凶。
-        """
-        r = self.cfg["router"]
-        out = {"ok": 1, "svc": {}}
-        for name, port in (("r2h", r.get("r2h_port", 5140)),
-                           ("udpxy", r.get("udpxy_port", 12123))):
-            try:
-                d = self.api.cached_json(P_SVC % port, 60000, 2048)
-                out["svc"][name] = {
-                    "ok": bool(d.get("ok")),
-                    "service": d.get("service", "unknown"),
-                    "port": port,
-                }
-            except OSError:
-                out["svc"][name] = {"ok": False, "service": "none", "port": port}
-        self.svc_cache = out
-        self.svc_ts = time.ticks_ms()
-
-    def _svc_state(self):
-        if self.svc_cache is None:
-            self.poll_services()
-        elif time.ticks_diff(time.ticks_ms(), self.svc_ts) >= 60000:
-            self.svc_due = True
-        return self.svc_cache or {"ok": 1, "svc": {}}
 
     def _health_state(self):
         r = self.cfg["router"]
@@ -583,9 +520,8 @@ class App:
             "router_ok": bool(self.reachable),
             "err": self.api.last_err,
         }
-
     def h_home(self, req):
-        """首页一次取全：健康 + 服务状态 + 今日历法。
+        """首页一次取全：健康状态。
 
         为什么合并：首页原来要发 4 条请求（health / weather / services /
         calendar），ESP32 的 lwIP 只有约 10 个 TCP PCB，手机还要预连 6~8 条，
@@ -593,18 +529,9 @@ class App:
         （天气实况另外一条），从 5 条降到 3 条。
         """
         out = self._health_state()
-        out["svc"] = self._svc_state().get("svc", {})
-        try:
-            y, m, d = local_ymd()
-            out["cal"] = cncal.today(y, m, d) if y else None
-        except Exception as e:
-            print("[cal]", e)
-            out["cal"] = None
         return httpsrv.json_resp(out)
-
     def h_health(self, req):
         return httpsrv.json_resp(self._health_state())
-
     def _watch_items(self, got):
         """按 watch.json 顺序生成完整清单；取不到行情的条目保留占位。"""
         by = {d["code"]: d for d in got} if got else {}
@@ -655,7 +582,6 @@ class App:
         # 不更新缓存时间戳，TTL 到期后继续重试行情。
         return httpsrv.json_resp({"ok": 1, "no_quote": 1,
                                   "partial": 1, "items": out})
-
     def h_watch_action(self, req):
         """增删自选。只动板上 watch.json，不触发重启、不联网。"""
         data = req.json() or {}
@@ -682,7 +608,6 @@ class App:
         self.watch_partial = 0
         return httpsrv.json_resp({"ok": 1,
                                   "codes": [x["code"] for x in self.watch]})
-
     def h_info(self, req):
         """本机信息：全部读本地（os / sys / gc / machine），零网络请求。
 
@@ -731,7 +656,6 @@ class App:
             "ready_ms": self.ready_ms,
             "files": files,
         })
-
     def h_clients(self, req):
         """终端流量排行。
 
@@ -755,22 +679,6 @@ class App:
                                   "devices": self.clients.get("devices", []),
                                   "leases": self.clients.get("leases", []),
                                   "stale": 0})
-
-    def h_calendar(self, req):
-        """农历 / 节气 / 节日：纯本地查表，不联网、不读路由器 CGI。
-
-        年度表由 cncal 生成一次落盘成 calendar.json，之后命中缓存直接返回，
-        所以这个接口不会像 CGI 采集那样把单线程主循环卡住。
-        """
-        y, m, d = local_ymd()
-        if not y:
-            return httpsrv.json_resp({"ok": 0, "msg": "时间未同步"})
-        try:
-            return httpsrv.json_resp(cncal.today(y, m, d))
-        except Exception as e:
-            print("[cal]", e)
-            return httpsrv.json_resp({"ok": 0, "msg": "历法不可用"})
-
     def h_quote(self, req):
         """行情页：指数 + 汇率，一次批量取（/list=a,b,c）。
 
@@ -949,94 +857,65 @@ class App:
         except OSError as e:
             print("[channels] refresh fail", e, self.api.last_err)
 
-    def h_services(self, req):
-        """转发引擎状态：有缓存先吐缓存，刷新交给主循环（见 poll_services）。"""
-        return httpsrv.json_resp(self._svc_state())
-
-    def h_ntp(self, req):
-        """NTP 页：本机服务状态 + 上游配置 + 同步记录。"""
-        tzm = self._tz_min()
+    # ---------------- 新闻 / 地震 ----------------
+    def h_news(self, req):
         try:
-            ip = self.net.ip()
-        except Exception:
-            ip = "—"
-        return httpsrv.json_resp({
-            "ok": 1,
-            "local": {
-                "running": ntpsrv.is_running(),
-                "port": 123,
-                "ip": ip,
-                "served": ntpsrv.stat["served"],
-                "last_client": ntpsrv.stat["last_client"],
-                "last_at": ntpsrv.stat["last_at"],
-                "err": ntpsrv.stat["err"],
-            },
-            "upstream": self.cfg["ntp"].get("upstream") or [],
-            "sync_ms": self.cfg["ntp"].get("sync_ms", 1800000),
-            "tz": tzm // 60 if tzm >= 0 else -((-tzm) // 60),   # 兼容旧页面
-            "tz_min": tzm,
-            "sync": ntpsync.snapshot(),
-        })
+            return self._daily(NEWS_FILE, P_NEWS, "news_ms", req)
+        except Exception as e:
+            import sys
+            print("[news] fail", e)
+            sys.print_exception(e)
+            raise
 
-    def h_ntp_action(self, req):
-        """NTP 写操作：立即同步 / 启停本机服务 / 改上游 / 改间隔 / 改时区。"""
-        d = req.json() or {}
-        act = str(d.get("action", ""))
-        val = str(d.get("value", ""))
+    def h_quake(self, req):
+        try:
+            return self._daily(QUAKE_FILE, P_QUAKE, "quake_ms", req)
+        except Exception as e:
+            import sys
+            print("[quake] fail", e)
+            sys.print_exception(e)
+            raise
 
-        if act == "sync":
-            self.ntp_sync_now = 1
-            return httpsrv.json_resp({"ok": 1, "msg": "已排队同步，稍候刷新"})
+    def _daily(self, fname, path, ttl_key, req):
+        """只保留最新一份：上游 JSON 原样落盘，板端不解析。
 
-        if act == "srv":
-            if val == "off":
-                ntpsrv.stop()
-                self.ntp_srv_on = False
-                return httpsrv.json_resp({"ok": 1, "msg": "本机 NTP 服务已停止"})
-            ok = ntpsrv.start(123)
-            self.ntp_srv_on = ok
-            return httpsrv.json_resp({"ok": 1 if ok else 0,
-                                      "msg": "本机 NTP 服务已启动" if ok else "启动失败（123 端口被占？）"})
+        新闻一页有 40 KB 以上，ESP32 的堆装不下第二份（S3 靠 PSRAM 才吃得消），
+        所以这里只做「下载 → 覆盖 → 原样吐出」，解析交给浏览器。
+        过期时先吐旧文件，重取交给主循环，单次请求不等上游。
+        """
+        ttl = self.cfg["poll"].get(ttl_key, 600000)
+        key = fname.split(".")[0]
+        ts = getattr(self, key + "_ts")
+        if req is not None and req.arg("force") == "1":
+            setattr(self, key + "_due", True)
+        fail = getattr(self, key + "_fail_ts")
+        if ((not ts or time.ticks_diff(time.ticks_ms(), ts) >= ttl)
+                and (not fail or time.ticks_diff(time.ticks_ms(), fail) >= 60000)):
+            setattr(self, key + "_due", True)
+        if self._file_ok(fname):
+            return httpsrv.file_resp(fname)
+        if self.refresh_daily(fname, path):
+            return httpsrv.file_resp(fname)
+        return httpsrv.json_resp({"ok": 0, "pending": 1,
+                                  "msg": "正在取数，稍后自动刷新"})
 
-        if act == "upstream":
-            hosts = [h.strip() for h in val.replace(" ", ",").split(",")]
-            hosts = [h for h in hosts if h]
-            if not hosts:
-                return httpsrv.json_resp({"ok": 0, "msg": "上游列表不能为空"}, 400)
-            for h in hosts:
-                for ch in h:
-                    if not (ch.isalnum() or ch in ".:-"):
-                        return httpsrv.json_resp({"ok": 0, "msg": "地址格式不合法: " + h}, 400)
-            self.cfg["ntp"]["upstream"] = hosts
-            save_cfg(self.cfg)
-            self.ntp_sync_now = 1
-            return httpsrv.json_resp({"ok": 1, "msg": "上游已保存，正在重新同步"})
-
-        if act == "interval":
-            if not val.isdigit() or int(val) < 60:
-                return httpsrv.json_resp({"ok": 0, "msg": "间隔至少 60 秒"}, 400)
-            self.cfg["ntp"]["sync_ms"] = int(val) * 1000
-            save_cfg(self.cfg)
-            return httpsrv.json_resp({"ok": 1, "msg": "同步间隔已保存"})
-
-        if act == "tz":
-            # 按整数分钟校验：页面下拉以分钟为单位（含 :30 / :45 的时区），
-            # 只按小时判断会把 480 当成越界。
-            try:
-                tzm = int(val)
-            except ValueError:
-                return httpsrv.json_resp({"ok": 0, "msg": "时区必须是整数分钟"}, 400)
-            if tzm < -720 or tzm > 840:
-                return httpsrv.json_resp({"ok": 0, "msg": "时区超出范围"}, 400)
-            self.cfg["ntp"]["tz_min"] = tzm
-            # 兼容字段：只认 tz 的旧配置与旧脚本仍能读到整点小时
-            self.cfg["ntp"]["tz"] = tzm // 60 if tzm >= 0 else -((-tzm) // 60)
-            self.tz_off = tzm * 60
-            save_cfg(self.cfg)
-            self.ntp_sync_now = 1
-            return httpsrv.json_resp({"ok": 1, "msg": "时区已保存，正在重新同步"})
-
-        return httpsrv.json_resp({"ok": 0, "msg": "不支持的动作: " + act}, 400)
+    def refresh_daily(self, fname, path):
+        """重取一份并覆盖落盘。失败后 60 秒内不再催。"""
+        key = fname.split(".")[0]
+        setattr(self, key + "_due", False)
+        try:
+            n = self.api.download_cached(path, fname, 0, 262144)
+        except Exception as e:
+            print("[" + key + "]", e)
+            setattr(self, key + "_fail_ts", time.ticks_ms())
+            return False
+        if not n:
+            setattr(self, key + "_fail_ts", time.ticks_ms())
+            return False
+        setattr(self, key + "_ts", time.ticks_ms())
+        setattr(self, key + "_fail_ts", 0)
+        print("[" + key + "]", n, "字节")
+        return True
 
     def h_get_cfg(self, req):
         cfg = json.loads(json.dumps(self.cfg))
@@ -1086,7 +965,6 @@ class App:
         print("[web] ready in %d ms" % self.ready_ms)
         # 首轮取数交给 run() 的循环：先让 web 能立刻响应，
         # 否则页面首屏请求会撞在阻塞的 CGI 拉取上而超时。
-        ntpsrv.start(123)   # 本机 NTP 服务（时间由 run() 里的同步任务负责）
         led_off()  # 启动灯灭，主循环接手心跳
 
     def run(self):
@@ -1101,15 +979,6 @@ class App:
 
             led_heartbeat()   # 非阻塞：到点闪一下，不影响请求处理
 
-            # 本机 NTP 服务：非阻塞，每次循环捡几个请求
-            for _ in range(3):
-                try:
-                    if not ntpsrv.serve():
-                        break
-                except Exception as e:
-                    print("[ntpsrv]", e)
-                    break
-
             # 这里**不再有任何**周期性取数：状态 / 客户端 / 天气 / 频道库
             # 全部改成「有人请求且缓存过期」时才去问路由器一次。
             # 路由器 CGI 本身要 1.1~1.2 秒才回，后台轮询既白占它 CPU，
@@ -1117,6 +986,10 @@ class App:
 
             # 频道库 / 终端列表到期补刷：请求侧只吐旧数据，补刷放在这里慢慢做，
             # 不占用任何一次 HTTP 请求的等待时间。
+            if self.news_due:
+                self.refresh_daily(NEWS_FILE, P_NEWS)
+            if self.quake_due:
+                self.refresh_daily(QUAKE_FILE, P_QUAKE)
             if self.wx_force:
                 self.wx_force = False
                 self.poll_weather(20000)
@@ -1127,9 +1000,6 @@ class App:
             if self.clients_due:
                 self.clients_due = False
                 self.poll_clients()
-            if self.svc_due:
-                self.svc_due = False
-                self.poll_services()
 
             if time.ticks_diff(now, self.t_wifi) >= 30000:
                 self.t_wifi = now
@@ -1140,37 +1010,6 @@ class App:
                         # 页面与接口都报热点地址，看起来就是「WiFi 回来了却没联网」。
                         self.net.stop_ap()
                         print("[wifi] 已恢复:", self.net.ip())
-
-            # 时间同步：开机先对一次，之后按 sync_ms 周期；失败 60 秒后重试
-            ntp_ms = self.cfg["ntp"].get("sync_ms", 1800000)
-            if (self.ntp_sync_now or self.t_ntp == 0
-                    or time.ticks_diff(now, self.t_ntp) >= ntp_ms):
-                self.ntp_sync_now = 0
-                self.t_ntp = now
-                self.web.poll(1)
-                r = None
-                try:
-                    r = self.sync_time()
-                except Exception as e:
-                    print("[ntp]", e)
-                if not (r and r.get("ok")) and ntp_ms > 60000:
-                    self.t_ntp = time.ticks_add(now, -(ntp_ms - 60000))
-
-            # 农历年度表预热：等 NTP 把时间对上后做一次。命中 calendar.json
-            # 只有几十毫秒；首次生成也不过一两百毫秒，且一年只发生一次。
-            # 放在这里预热，首个 /api/calendar 请求就能直接读内存返回。
-            if not self.cal_warm:
-                y0 = local_ymd()[0]
-                if y0:
-                    self.cal_warm = True
-                    try:
-                        t_cal = time.ticks_ms()
-                        c = cncal.ensure(y0)
-                        print("[cncal] warm", y0,
-                              "ms=", time.ticks_diff(time.ticks_ms(), t_cal),
-                              "count=", (c or {}).get("count"))
-                    except Exception as e:
-                        print("[cncal] warm err", e)
 
             if self.reboot_at and time.ticks_diff(now, self.reboot_at) > 800:
                 print("[sys] 配置已保存，重启")

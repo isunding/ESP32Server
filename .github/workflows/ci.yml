@@ -88,13 +88,14 @@ jobs:
       - name: 板级目录结构一致
         run: |
           # 两个板级目录的模块、页面、构建产物必须同名，防止只改一边。
-          # 例外：S3 版独享「财联社」「地震」两页（内存与数据源只有 S3 扛得住），
-          # 允许 S3 多出这几个文件，其余仍然必须一一对应。
+          # 例外：S3 版独享「新闻」「地震」「温湿度」三页与 env.py 驱动
+          # （旧板没有传感器，内存也只有 S3 扛得住），允许 S3 多出这几个文件，
+          # 其余仍然必须一一对应。
           a=$(git ls-files esp32    | sed 's|^esp32/||'    | sort)
           b=$(git ls-files esp32-s3 | sed 's|^esp32-s3/||' | sort)
           missing=$(comm -23 <(echo "$a") <(echo "$b") || true)
           extra=$(comm -13 <(echo "$a") <(echo "$b") || true)
-          allowed='^web/(news|quake)\.html$|^www/(news|quake)\.html(\.gz)?$'
+          allowed='^web/(news|quake|dht)\.html$|^www/(news|quake|dht)\.html(\.gz)?$|^env\.py$'
           # grep 无匹配会返回 1，配上 shell 的 -e 会让整个步骤直接失败
           bad=$(echo "$extra" | grep -vE "$allowed" | grep -v '^$' || true)
           if [ -n "$missing" ] || [ -n "$bad" ]; then

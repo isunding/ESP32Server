@@ -153,6 +153,7 @@ DEFAULT_CFG = {
     "ntp": {
         "upstream": ["ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org"],
         "sync_ms": 1800000,   # 30 分钟同步一次
+        "serve": 1,           # 对外 NTP 授时：0 关闭 123/udp 服务，本机仍每日自我校准
         "tz": 8,              # 时区整点小时数（兼容字段，读取以 tz_min 为准）
         "tz_min": 480,        # 时区分钟数，+480 = 北京时间
     },
@@ -166,6 +167,14 @@ DEFAULT_CFG = {
     # 板载指示灯：低亮度心跳（on=0 为彻底关闭）
     "led": {"on": 1, "kind": "np", "pin": 48, "color": [0, 10, 0],
             "period_ms": 2000, "pulse_ms": 60},
+    # 环境传感器：AHT20（温湿度，0x38）+ BMP280（气压，0x76/0x77），共用一条
+    # I2C 总线，SDA 接 sda、SCL 接 scl。on=0 时不初始化总线、不采样，温湿度页
+    # 显示「未启用」。period_ms 为采样间隔，读数与写盘同一个节奏：每 10 分钟读
+    # 一次、写一行 CSV。页面首次打开时额外现读一次（不写盘）。t_off / h_off /
+    # p_off 是安装位置补偿（°C / %RH / hPa），默认 0；换传感器或挪位置后要重新
+    # 标定或归零，否则读数是偏的。
+    "env": {"on": 1, "bus": 0, "sda": 4, "scl": 5,
+            "period_ms": 600000, "t_off": 0, "h_off": 0, "p_off": 0},
     # 空闲降频：连续 idle_after_s 秒没有任何 HTTP 请求就把 CPU 降到 idle_mhz，
     # 下一个请求一到立刻回满频。80MHz 是硬下限——WiFi 和 Octal PSRAM 都要求
     # 时钟不低于它，再低就不是慢而是断网/崩堆了。
@@ -241,6 +250,29 @@ NEWS_ROWS_MAX = 120     # 一次最多吐多少条给页面（取最新的一段
 QUAKE_ROWS_MAX = 120
 SLEEP_PREFIX = "sleep"  # 休眠区间日文件：每结束一段追加一行，同样只留 7 天
 SLEEP_ROWS_MAX = 60     # 一次最多吐多少段给页面（一天几十段足够）
+
+# ---- 温湿度与气压（AHT20 + BMP280，S3 板外设）----
+# 采样对齐时钟刻度：每 period_ms（默认 10 分钟）在 :00、:10 … 各采一组，按天分
+# 文件 dht-YYYYMMDD.csv，与新闻地震同一套保留规则。一天 144 行，7 天约 1000 行 /
+# 30KB，一次可全给页面。整点（本地分钟为 0）那一组另记一份 dhthourly.csv 长期留存。
+TEMP_PREFIX = "dht"
+TEMP_ROWS_MAX = 1008    # 明细一次最多给多少行（7 天 × 144）
+TEMP_KEEP_DAYS = 365    # 明细保留天数：一天 144 行 / 约 6.2KB，一年约 2.3MB
+TEMP_TODAY_MAX = 200    # 「今日」视图一次最多给多少行（一天 144，留余量）
+TEMP_MIN_MS = 60000     # 采样间隔下限：一天至少 144 行才够画曲线
+TEMP_RETRY_MS = 30000   # 读取失败 30 秒后重试，成功后回到正常周期
+TEMP_PROBE_MS = 5000    # 页面触发现读的最小间隔（一次测量 80ms，留足总线余量）
+# 每日汇总：日期,均温,最低温,最高温,均湿,最低湿,最高湿,样本数
+# 文件名不带前缀连字符，避免被 _csv_prune 的「prefix-*.csv」匹配误删
+TEMP_DAILY = "dhtdaily.csv"
+# 整点存档：YYYYMMDD,HH,温度,湿度[,气压]，每小时一行，长期保留
+TEMP_HOURLY = "dhthourly.csv"
+# 日志类追加写入先攒内存、整点统一落盘（LOG_FLUSH_S 秒一次）：
+# 明细每 10 分钟一行、整点存档每小时一行、休眠记录每醒来一段一行，直接逐行追加
+# 会让 littlefs 每写一行就提交一次元数据，同一组元数据块反复擦写。改成整点一次
+# open 写多行后，元数据擦写次数降到原来的约三分之一；代价是断电最多丢最近一小时
+# 尚未落盘的数据。
+LOG_FLUSH_S = 3600
 
 
 def _csv_q(s):
@@ -328,15 +360,19 @@ def _clock_ok():
     return time.localtime()[0] >= 2024
 
 
-def _csv_prune(prefix):
-    """删掉 7 天之前的日文件。目录里就几十个文件，直接扫。"""
+def _csv_prune(prefix, days=CSV_KEEP_DAYS, protect=()):
+    """删掉保留期之外的日文件。目录里最多几百个文件，直接扫。
+
+    days 与 protect 是给温湿度用的：它要留一年，且自己的汇总文件也叫 dht 开头，
+    不排除掉会被当成过期日文件删除。
+    """
     if not _clock_ok():
         return
-    keep = set("%s-%s.csv" % (prefix, _ymd(i)) for i in range(CSV_KEEP_DAYS))
+    keep = set("%s-%s.csv" % (prefix, _ymd(i)) for i in range(days))
     try:
         for name in os.listdir():
             if (name.startswith(prefix + "-") and name.endswith(".csv")
-                    and name not in keep):
+                    and name not in keep and name not in protect):
                 try:
                     os.remove(name)
                 except OSError:
@@ -408,6 +444,90 @@ def _csv_tail(fn, need, before=0, chunk=4096):
     return [x.decode() for x in out]
 
 
+def _csv_last_u(fn):
+    """日文件末行的 unix 秒；文件不存在、为空或解析不出时返回 0。
+
+    只读尾部一个 4KB 块，用于判断「这一行是不是刚写过」。
+    """
+    rows = _csv_tail(fn, 1)
+    if not rows:
+        return 0
+    head = rows[0].split(",", 1)[0].strip()
+    try:
+        return int(head)
+    except ValueError:
+        return 0
+
+
+def _csv_find_pos(f, size, key):
+    """在首列为 YYYYMMDD、按日期升序的文件里二分定位第一行 >= key 的偏移。
+
+    返回该行起始字节偏移；没有则 -1。每次只读一行开头，整表几百 KB 也只需
+    十几次 seek，不用从头扫。
+    """
+    want = key.encode()
+    lo, hi = 0, size
+    ans = -1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if mid > 0:
+            f.seek(mid - 1)
+            if f.read(1) != b"\n":
+                f.readline()          # 落在行中间：丢到下一行行首
+        else:
+            f.seek(0)
+        start = f.tell()
+        line = f.readline(24)
+        if not line:
+            hi = mid
+            continue
+        if line[:8] < want:
+            lo = mid + 1
+        else:
+            ans = start
+            hi = mid
+    return ans
+
+
+def _hourly_from_detail(fn):
+    """从一天的明细文件推出整点行，返回 [{"hh","mm","t","h","p"}]（按小时升序）。
+
+    优先取该小时 :00 那一组（对齐采样后的正常情况）；老数据没有 :00 组时
+    退回该小时最后一组，mm 记实际分钟，页面按实际时刻显示。
+    """
+    out = {}
+    try:
+        with open(fn) as f:
+            for line in f:
+                p = _csv_split(line)
+                if len(p) < 4 or len(p[1]) < 16:
+                    continue
+                try:
+                    hh = int(p[1][11:13])
+                    mm = int(p[1][14:16])
+                    t = float(p[2])
+                    h = float(p[3])
+                except ValueError:
+                    continue
+                pv = None
+                if len(p) >= 5:
+                    try:
+                        pv = float(p[4])
+                    except ValueError:
+                        pv = None
+                cur = out.get(hh)
+                if cur is None or cur[0] != 0:
+                    out[hh] = (mm, t, h, pv)
+    except OSError:
+        return []
+    res = []
+    for hh in range(24):
+        v = out.get(hh)
+        if v is not None:
+            res.append({"hh": hh, "mm": v[0], "t": v[1], "h": v[2], "p": v[3]})
+    return res
+
+
 def load_watch():
     """自选股列表。文件坏了就当没配过，用默认几支，绝不让页面 500。"""
     try:
@@ -441,11 +561,16 @@ def save_watch(items):
         return False
 
 
+# MicroPython 的 str 没有 isalnum()，字符集白名单直接用成员判断
+_URL_OK = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+HOST_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_"
+
+
 def q(s):
     """最小 URL 编码（MicroPython 的 urllib 在不同固件上可用性不一致）。"""
     out = ""
     for ch in s:
-        if ch.isalnum() or ch in "-._~":
+        if ch in _URL_OK:
             out += ch
         else:
             out += "%%%02X" % ord(ch)
@@ -489,7 +614,7 @@ def save_cfg(cfg):
 # 任何同网段设备都能把任意文件写成任意内容，而 main.py 被写坏就是变砖。
 OTA_MANIFEST = "ota.json"
 OTA_MODULES = ("boot.py", "main.py", "httpsrv.py", "netmgr.py",
-               "ntpsrv.py", "ntpsync.py", "rap.py", "cncal.py")
+               "ntpsrv.py", "ntpsync.py", "rap.py", "cncal.py", "env.py")
 OTA_WWW_EXT = (".html", ".css", ".js", ".json", ".ico", ".svg", ".gz")
 
 
@@ -793,6 +918,45 @@ class App:
         self.alm_ts = 0
         self.alm_err = ""
 
+        # 温湿度与气压：采样对齐时钟刻度（period_ms，默认 10 分钟），到点的一组
+        # 写明细 CSV；全部在主循环里做，一次读取阻塞约 90ms（含 AHT20 的 80ms
+        # 测量）。页面首次打开时触发一次现读（h_temp 的 now=1），不写盘；读取
+        # 失败按 TEMP_RETRY_MS 在本槽内重试。
+        dc = self.cfg.get("env") or {}
+        self.dht_on = bool(dc.get("on", 0))
+        self.dht_bus = int(dc.get("bus", 0))
+        self.dht_sda = int(dc.get("sda", 4))
+        self.dht_scl = int(dc.get("scl", 5))
+        self.dht_period = max(int(dc.get("period_ms", 600000)), TEMP_MIN_MS)
+        # 安装位置偏差补偿：按现场基准填差值，0 表示不补偿。
+        try:
+            self.dht_t_off = float(dc.get("t_off", 0))
+            self.dht_h_off = float(dc.get("h_off", 0))
+            self.dht_p_off = float(dc.get("p_off", 0))
+        except (TypeError, ValueError):
+            self.dht_t_off = 0.0
+            self.dht_h_off = 0.0
+            self.dht_p_off = 0.0
+        self.dht_sensor = None      # Env 实例，首次采样时建；失败下次重试
+        self.dht = None             # {"h": 湿度, "t": 温度, "p": 气压, "ts": 本地时间串}
+        self.dht_err = ""           # 连续失败时的提示，成功后清空
+        self.dht_fail = 0           # 连续读取失败次数
+        self.dht_fail_ts = 0        # 这一串失败里第一次的时刻（ticks_ms），0 = 没有失败
+        self.dht_ts = 0             # 开机首次读取是否已做（ticks_ms），0 表示还没做
+        self.dht_slot = 0           # 已对齐/已写入的采样槽（unix 秒 // 周期秒），0 = 未对齐
+        self.dht_try_ts = 0         # 上次采样尝试时刻（ticks_ms）
+        self.dht_probe_want_ts = 0  # 上次页面请求现读的时刻（请求路径打点）
+        self.dht_probe_due = 0      # 有待执行的页面现读（请求路径置，主循环做）
+        self.dht_last_read = 0      # 上次任意一次读取的时刻，用于 1 秒最小间隔
+        self.dht_prune_day = ""     # 明细目录上次清理的日期，一天只扫一次
+        self.dht_hfill = None       # 整点存档回填：None 未检查，list 待处理日文件名
+        # 日志落盘缓冲：先攒内存，整点由 _flush_logs 一次追加（见 LOG_FLUSH_S）
+        self.log_flush_hour = 0     # 上次落盘所在的小时槽（unix 秒 // 3600），0 = 未对齐
+        self.dht_pend = []          # 待落盘明细行 [(日期, 行)]
+        self.hour_pend = []         # 待落盘整点行 ["YYYYMMDD,HH,..."]
+        self.sleep_pend = []        # 待落盘休眠行 [(日期, 行)]
+        self.t_flush_chk = 0        # 上次检查整点落盘的 ticks_ms
+
         # OTA：上一次成功写入的文件（只在内存里，重启后由 ota.json 接管）
         self.ota_last = None
 
@@ -804,7 +968,8 @@ class App:
         self.tz_off = self._tz_min() * 60
         self.t_ntp = 0
         self.ntp_sync_now = 0
-        self.ntp_srv_on = True
+        self.ntp_serve = bool(self.cfg["ntp"].get("serve", 1))
+        self.ntp_srv_on = self.ntp_serve
         self.ntp_up = None
         self.cal_warm = False       # 农历年度表是否已预热
 
@@ -941,6 +1106,7 @@ class App:
         w.serve_file("/", "www/index.html")
         w.serve_file("/index.html", "www/index.html")
         w.serve_file("/weather.html", "www/weather.html")
+        w.serve_file("/dht.html", "www/dht.html")
         w.serve_file("/info.html", "www/info.html")
         w.serve_file("/radio.html", "www/radio.html")
         w.serve_file("/market.html", "www/market.html")
@@ -963,6 +1129,8 @@ class App:
         w.route("GET", "/api/home", self.h_home)
         w.route("GET", "/api/info", self.h_info)
         w.route("GET", "/api/weather", self.h_weather)
+        w.route("GET", "/api/dht", self.h_temp)
+        w.route("GET", "/api/dht/export", self.h_dht_export)
         w.route("GET", "/api/weatherhist", self.h_weatherhist)
         w.route("GET", "/api/channels", self.h_channels)
         w.route("GET", "/api/services", self.h_services)
@@ -1532,6 +1700,7 @@ class App:
             },
             "upstream": self.cfg["ntp"].get("upstream") or [],
             "sync_ms": self.cfg["ntp"].get("sync_ms", 1800000),
+            "serve": 1 if self.ntp_serve else 0,
             "tz": tzm // 60 if tzm >= 0 else -((-tzm) // 60),   # 兼容旧页面
             "tz_min": tzm,
             "sync": ntpsync.snapshot(),
@@ -1548,14 +1717,24 @@ class App:
             return httpsrv.json_resp({"ok": 1, "msg": "已排队同步，稍候刷新"})
 
         if act == "srv":
-            if val == "off":
+            # 对外 NTP 校时开关：关闭后不再监听 123/udp、不回应局域网请求，
+            # 配置落盘重启后保持；板子自身的校准不停，只是改为每天一次。
+            v = val != "off"
+            if v:
+                if not ntpsrv.start(123):
+                    return httpsrv.json_resp({"ok": 0, "msg": "启动失败（123 端口被占？）"})
+            else:
                 ntpsrv.stop()
-                self.ntp_srv_on = False
-                return httpsrv.json_resp({"ok": 1, "msg": "本机 NTP 服务已停止"})
-            ok = ntpsrv.start(123)
-            self.ntp_srv_on = ok
-            return httpsrv.json_resp({"ok": 1 if ok else 0,
-                                      "msg": "本机 NTP 服务已启动" if ok else "启动失败（123 端口被占？）"})
+            self.ntp_serve = v
+            self.ntp_srv_on = v
+            self.cfg["ntp"]["serve"] = 1 if v else 0
+            try:
+                save_cfg(self.cfg)
+            except Exception as e:
+                return httpsrv.json_resp({"ok": 0, "msg": "写入失败: %s" % e}, 500)
+            if v:
+                return httpsrv.json_resp({"ok": 1, "msg": "NTP 校时已开启：对局域网提供 123/udp 授时"})
+            return httpsrv.json_resp({"ok": 1, "msg": "NTP 校时已关闭：不对外授时，板子仍每日自我校准"})
 
         if act == "upstream":
             hosts = [h.strip() for h in val.replace(" ", ",").split(",")]
@@ -1564,10 +1743,13 @@ class App:
                 return httpsrv.json_resp({"ok": 0, "msg": "上游列表不能为空"}, 400)
             for h in hosts:
                 for ch in h:
-                    if not (ch.isalnum() or ch in ".:-"):
+                    if ch not in HOST_CHARS:
                         return httpsrv.json_resp({"ok": 0, "msg": "地址格式不合法: " + h}, 400)
             self.cfg["ntp"]["upstream"] = hosts
-            save_cfg(self.cfg)
+            try:
+                save_cfg(self.cfg)
+            except Exception as e:
+                return httpsrv.json_resp({"ok": 0, "msg": "写入失败: %s" % e}, 500)
             self.ntp_sync_now = 1
             return httpsrv.json_resp({"ok": 1, "msg": "上游已保存，正在重新同步"})
 
@@ -2085,6 +2267,662 @@ class App:
                "alm": self.alm}
         return httpsrv.json_resp(out)
 
+    # ---------------- 温湿度与气压（AHT20 + BMP280） ----------------
+    def _dht_slot_now(self):
+        """当前所在的采样槽号（unix 秒 // 周期秒）；时钟不可信返回 0。"""
+        if not _clock_ok():
+            return 0
+        u = _unix_now(self.tz_off)
+        if not u:
+            return 0
+        period_s = self.dht_period // 1000
+        return u // (period_s if period_s > 0 else 1)
+
+    def _flush_day_lines(self, prefix, pend):
+        """把 [(日期, 行)] 按日期分组，每个日文件一次 open/append 写完。
+
+        返回 (剩余待写列表, 是否写过)。写成功才从待写列表里扣掉；某一天写失败
+        就停在那一组，剩下的留到下次重试。
+        """
+        if not pend:
+            return pend, False
+        groups = []
+        for day, line in pend:
+            if groups and groups[-1][0] == day:
+                groups[-1][1].append(line)
+            else:
+                groups.append((day, [line]))
+        cut = 0
+        wrote = False
+        for day, lines in groups:
+            fn = "%s-%s.csv" % (prefix, day)
+            try:
+                with open(fn, "a") as f:
+                    f.write("\n".join(lines) + "\n")
+            except OSError as e:
+                print("[%s] write" % prefix, e)
+                break
+            cut += len(lines)
+            wrote = True
+        if cut:
+            pend = pend[cut:]
+        return pend, wrote
+
+    def _flush_logs(self):
+        """把内存里攒的明细 / 整点 / 休眠行一次写进 flash。
+
+        正常每小时一次（见 _log_flush_tick），导出接口与重启前也会调用。
+        写完做两件每天一次的维护：清理过期明细、把昨天汇总进 dhtdaily.csv
+        （必须在昨天的缓冲行落盘之后做，否则汇总会少最后几组）。
+        """
+        if not _clock_ok():
+            return False
+        if self.dht_pend:
+            self.dht_pend, _w = self._flush_day_lines(TEMP_PREFIX,
+                                                      self.dht_pend)
+            if self.dht_pend:
+                self.dht_err = "写入失败"
+        if self.hour_pend:
+            try:
+                with open(TEMP_HOURLY, "a") as f:
+                    f.write("\n".join(self.hour_pend) + "\n")
+                self.hour_pend = []
+            except OSError as e:
+                print("[dht] hourly write", e)
+        slept = False
+        if self.sleep_pend:
+            self.sleep_pend, slept = self._flush_day_lines(SLEEP_PREFIX,
+                                                           self.sleep_pend)
+        today = _ymd()
+        if self.dht_prune_day != today:
+            self.dht_prune_day = today
+            _csv_prune(TEMP_PREFIX, TEMP_KEEP_DAYS, (TEMP_DAILY, TEMP_HOURLY))
+            self._dht_roll(_ymd(1))
+        if slept and self.sleep_day != today:
+            self.sleep_day = today
+            _csv_prune(SLEEP_PREFIX)
+        u = _unix_now(self.tz_off)
+        if u:
+            self.log_flush_hour = u // LOG_FLUSH_S
+        return True
+
+    def _log_flush_tick(self):
+        """主循环每秒调用：跨到下一个小时后，把攒着的行落盘一次。"""
+        if not (self.dht_pend or self.hour_pend or self.sleep_pend):
+            return
+        if not _clock_ok():
+            return
+        u = _unix_now(self.tz_off)
+        if not u:
+            return
+        hour = u // LOG_FLUSH_S
+        if not self.log_flush_hour:
+            # 首次：以当前小时为起点，等到下一个整点再落盘
+            self.log_flush_hour = hour
+            return
+        if hour != self.log_flush_hour:
+            self._flush_logs()
+
+    def _dht_hourly_add(self, day, hh, temp, hum, pres):
+        """整点值记入待落盘缓冲，由 _flush_logs 与明细同一次追加。
+
+        格式：YYYYMMDD,HH,温度,湿度[,气压]。
+        """
+        line = "%s,%02d,%.1f,%.1f" % (day, hh, temp, hum)
+        if pres is not None:
+            line += ",%.1f" % pres
+        self.hour_pend.append(line)
+
+    def _dht_hourly_day(self, day):
+        """读 dhthourly.csv 里某天的整点行（按日期二分定位，不整表扫描）。"""
+        try:
+            size = os.stat(TEMP_HOURLY)[6]
+        except OSError:
+            return []
+        if not size:
+            return []
+        out = []
+        try:
+            with open(TEMP_HOURLY, "rb") as f:
+                pos = _csv_find_pos(f, size, day)
+                if pos < 0:
+                    return []
+                f.seek(pos)
+                while True:
+                    line = f.readline(48)
+                    if not line:
+                        break
+                    line = line.decode().strip()
+                    if not line:
+                        continue
+                    p = line.split(",")
+                    if len(p) < 4:
+                        continue
+                    if p[0] != day:
+                        break
+                    try:
+                        hh = int(p[1])
+                        t = float(p[2])
+                        h = float(p[3])
+                    except ValueError:
+                        continue
+                    pv = None
+                    if len(p) >= 5:
+                        try:
+                            pv = float(p[4])
+                        except ValueError:
+                            pv = None
+                    out.append({"hh": hh, "mm": 0, "t": t, "h": h, "p": pv})
+        except OSError:
+            pass
+        return out
+
+    def _dht_hourly_backfill_step(self):
+        """整点存档续补：把存档末行日期之后、今天之前的已有明细按天补进去。
+
+        文件不存在时就是全量回填；中途被打断则下次启动接着补。一次只在主循环
+        处理一个日文件，避免启动时长时间卡住服务；今天的明细不参与（当天的整点
+        由准点采样实时写入）。续补完成前不跑在线采样，保证存档按日期有序追加。
+        """
+        if self.dht_hfill is None:
+            # 以存档末行日期为断点：只补它之后、今天之前的日文件。中途被打断
+            # （比如升级连续重启）下次启动能接着补；已写完的部分不重做，
+            # 也不会把旧日期追加到新日期之后破坏排序。
+            last = ""
+            if self._file_ok(TEMP_HOURLY):
+                tail = _csv_tail(TEMP_HOURLY, 1)
+                if tail:
+                    last = tail[0].split(",", 1)[0].strip()
+            today = _ymd()
+            names = []
+            try:
+                for name in os.listdir():
+                    if (name.startswith(TEMP_PREFIX + "-") and
+                            name.endswith(".csv")):
+                        d = name[len(TEMP_PREFIX) + 1:-4]
+                        if len(d) == 8 and d.isdigit() and last < d < today:
+                            names.append(name)
+            except OSError:
+                pass
+            names.sort()
+            self.dht_hfill = names
+        if not self.dht_hfill:
+            return
+        name = self.dht_hfill.pop(0)
+        day = name[len(TEMP_PREFIX) + 1:-4]
+        rows = _hourly_from_detail(name)
+        try:
+            with open(TEMP_HOURLY, "a") as f:
+                for r in rows:
+                    line = "%s,%02d,%.1f,%.1f" % (day, r["hh"], r["t"], r["h"])
+                    if r["p"] is not None:
+                        line += ",%.1f" % r["p"]
+                    f.write(line + "\n")
+        except OSError as e:
+            print("[dht] hourly fill", e)
+            self.dht_hfill = []
+            return
+        if rows:
+            print("[dht] hourly backfill %s n=%d" % (day, len(rows)))
+
+    def sample_temp(self, probe=False):
+        """读一次传感器；采样槽到来才写盘。
+
+        `probe=True` 是页面首次打开时触发的现读：只更新页面即时值，不写盘、
+        不推进采样槽，所以数据点仍是 period_ms（默认 10 分钟）对准整点的一组。
+        页面定时轮询不带这个标记，不会反复碰传感器。
+
+        后台采样每个采样槽（unix 秒 // 周期秒）只产一行，同一槽内重启、重试
+        或页面现读都不重复写；本地分钟为 0 的那一组同时记入整点存档缓冲。
+        行先放在内存缓冲（dht_pend / hour_pend），由 _flush_logs 每小时整点
+        一次追加到 CSV，减少 littlefs 元数据擦写；断电最多丢最近一小时的样本。
+        CSV 一行：<unix 秒>,<本地时间>,<温度>,<湿度>[,气压]。第一列是整数时间戳，
+        既作排序键，也保证不含逗号。NTP 未对上时不落盘（按错误日期建文件会把
+        历史写乱），只更新即时读数，等校时后下一槽补上。
+        """
+        now = time.ticks_ms()
+        # 两次读取之间至少隔 1 秒：页面现读与后台采样可能挨在一起（打开页面时
+        # 后台正好到期），这里统一挡一次，主循环下一轮会重试。
+        if self.dht_last_read and \
+                time.ticks_diff(now, self.dht_last_read) < 1000:
+            return False
+        self.dht_last_read = now
+        if not probe:
+            self.dht_ts = now      # 现读不推进后台采样计时
+        if self.dht_sensor is None:
+            # 首次采样才建总线：接错或没接时构造会抛 OSError，这里捕获后
+            # 按失败处理，下一轮重试，接线补齐后不用重启就能恢复。
+            # env 在此处导入而不是文件头：升级时先换 main.py 再传 env.py，
+            # 中间那次重启不会因为缺模块起不来，页面照常提供。
+            try:
+                import env
+            except ImportError:
+                print("[dht] 缺少 env.py")
+                self.dht_err = "缺少 env.py"
+                return False
+            try:
+                self.dht_sensor = env.Env(self.dht_bus, self.dht_sda,
+                                          self.dht_scl)
+            except Exception as e:
+                print("[dht] init err", e)
+                self.dht_fail = (self.dht_fail or 0) + 1
+                if not self.dht_fail_ts:
+                    self.dht_fail_ts = now
+                if self.dht_fail >= 2 and \
+                        time.ticks_diff(now, self.dht_fail_ts) >= TEMP_RETRY_MS:
+                    self.dht_err = "未找到 AHT20"
+                return False
+        try:
+            v = self.dht_sensor.read()
+        except Exception as e:
+            print("[dht] read err", e)
+            self.dht_sensor = None      # 重新初始化总线
+            v = None
+        if not v:
+            # 单次读取失败只记日志：连续两次且距首次失败够 30 秒才在页面上报错，
+            # 避免一次抖动就一片红。
+            self.dht_fail = (self.dht_fail or 0) + 1
+            if not self.dht_fail_ts:
+                self.dht_fail_ts = now
+            if self.dht_fail >= 2 and \
+                    time.ticks_diff(now, self.dht_fail_ts) >= TEMP_RETRY_MS:
+                self.dht_err = "读取失败"
+            return False
+        temp, hum, pres = v
+        if self.dht_t_off or self.dht_h_off:
+            temp = round(temp + self.dht_t_off, 1)
+            hum = round(hum + self.dht_h_off, 1)
+            if hum < 0:
+                hum = 0.0
+            elif hum > 100:
+                hum = 100.0
+        if pres is not None and self.dht_p_off:
+            pres = pres + self.dht_p_off
+        self.dht_fail = 0
+        self.dht_fail_ts = 0
+        t = time.localtime()
+        self.dht = {"h": hum, "t": temp, "p": pres,
+                    "ts": "%04d-%02d-%02d %02d:%02d:%02d" % (
+                        t[0], t[1], t[2], t[3], t[4], t[5])}
+        self.dht_err = ""
+        if probe:
+            return True             # 现读不落盘，数据点仍按采样槽产生
+        u = _unix_now(self.tz_off)
+        if not u:
+            return True
+        period_s = self.dht_period // 1000
+        if period_s < 1:
+            period_s = 1
+        slot = u // period_s
+        if slot == self.dht_slot:
+            return True             # 这个槽已处理过（或开机已对齐），不重复写
+        fn = "%s-%s.csv" % (TEMP_PREFIX, _ymd())
+        # 今天末行已落在这个槽里（重启后内存里的 dht_slot 丢了）就只更新即时值；
+        # 跨天 0 点读的是新文件，没有末行，不会误判。
+        last_u = _csv_last_u(fn)
+        if last_u and last_u // period_s == slot:
+            self.dht_slot = slot
+            print("[dht] 本槽已有数据，只更新即时值")
+            return True
+        # 第五列是气压：BMP280 缺失或读失败时整列不写，历史行因此可能只有
+        # 四列，解析端按「列数不足即 None」处理。
+        line = "%d,%s,%.1f,%.1f" % (u, _csv_q(self.dht["ts"]), temp, hum)
+        if pres is not None:
+            line += ",%.1f" % pres
+        # 先攒内存，整点由 _flush_logs 一次追加（见 LOG_FLUSH_S 的说明）
+        day = _ymd()
+        self.dht_pend.append((day, line))
+        self.dht_slot = slot
+        # 整点存档：本地分钟为 0 的这一组（对齐采样下即每个整点那组）
+        if t[4] == 0:
+            self._dht_hourly_add("%04d%02d%02d" % (t[0], t[1], t[2]), t[3],
+                                 temp, hum, pres)
+        print("[dht] %.1fC %.1f%% %s -> %s(缓存)" % (
+            temp, hum, "-" if pres is None else "%.1fhPa" % pres, fn))
+        return True
+
+    def _dht_daily_has(self, day):
+        """dhtdaily.csv 里是否已有该日期的汇总行。"""
+        try:
+            with open(TEMP_DAILY) as f:
+                for line in f:
+                    if line[:8] == day:
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def _dht_roll(self, day):
+        """把某一天的明细汇总成一行，追加到 dhtdaily.csv（幂等）。
+
+        一天 144 行、约 6.2KB，逐行解析约几十毫秒，且每天只做一次；
+        之所以不边写边累加，是因为那样跨天时会丢：重启后内存累计就没了。
+        """
+        if not _clock_ok() or self._dht_daily_has(day):
+            return False
+        fn = "%s-%s.csv" % (TEMP_PREFIX, day)
+        if not self._file_ok(fn):
+            return False
+        n = 0
+        st = 0.0
+        sh = 0.0
+        sp = 0.0
+        np = 0
+        tmin = tmax = hmin = hmax = None
+        pmin = pmax = None
+        try:
+            with open(fn) as f:
+                for line in f:
+                    p = _csv_split(line)
+                    if len(p) < 4:
+                        continue
+                    try:
+                        t = float(p[2])
+                        h = float(p[3])
+                    except ValueError:
+                        continue
+                    n += 1
+                    st += t
+                    sh += h
+                    if tmin is None or t < tmin:
+                        tmin = t
+                    if tmax is None or t > tmax:
+                        tmax = t
+                    if hmin is None or h < hmin:
+                        hmin = h
+                    if hmax is None or h > hmax:
+                        hmax = h
+                    if len(p) >= 5:
+                        try:
+                            pr = float(p[4])
+                        except ValueError:
+                            pr = None
+                        if pr is not None:
+                            np += 1
+                            sp += pr
+                            if pmin is None or pr < pmin:
+                                pmin = pr
+                            if pmax is None or pr > pmax:
+                                pmax = pr
+        except OSError as e:
+            print("[dht] roll read", e)
+            return False
+        if not n:
+            return False
+        row = "%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d" % (
+            day, st / n, tmin, tmax, sh / n, hmin, hmax, n)
+        # 气压三列只在当天真的有读数时追加：BMP280 缺失的日子仍是 8 列老格式，
+        # 解析端按列数判断。
+        if np:
+            row += ",%.1f,%.1f,%.1f" % (sp / np, pmin, pmax)
+        try:
+            with open(TEMP_DAILY, "a") as f:
+                f.write(row + "\n")
+        except OSError as e:
+            print("[dht] roll write", e)
+            return False
+        print("[dht] daily %s n=%d %.1f/%.1f-%.1f p=%d" % (
+            day, n, st / n, tmin, tmax, np))
+        return True
+
+    def h_temp(self, req):
+        """温湿度数据。明细与汇总两种返回形态。
+
+        `range=hours&d=YYYYMMDD` 返回该日每小时整点行（列表 `hours`，每项
+        `hh` / `mm` / `t` / `h` / `p`）：明细还在时从明细取（优先 :00 组，老数据
+        退回该小时最后一组），超过保留期后从整点存档 `dhthourly.csv` 取；
+        `range=last` 只回最近 1 行，供首页卡片显示最新一组；`range=today` 当天
+        明细（最多 200 行）；无参数为近 7 天明细（最多 1008 行，约 48KB）；
+        `range=month&m=YYYYMM` 指定月份的每日汇总，m 缺省取最近一个有数据的
+        月；`range=year` 今年以来的每日汇总。
+
+        明细行是 `unix 秒,本地时间,温度,湿度[,气压]` 的 CSV 原文，由页面自行
+        拆分；气压列可能缺失（读不到 BMP280 时不写）。汇总行已解析成对象
+        （日均 / 最低 / 最高 / 样本数，含气压三列），页面直接画范围带。
+
+        带 `now=1` 表示页面刚打开：请主循环现读一次传感器，让「即时值」是真
+        当前值。主循环的采样是 10 分钟一组，不打开页面就只有那一组。
+
+        这里只置标记，不在这里读：降频状态下换频会让当前 TCP 连接失联（实测
+        客户端收到空回复），现读必须交给主循环执行。请求立刻返回旧值，页面
+        2.5 秒后补拉一次拿到新值。5 秒内重复请求不再置标记。
+        """
+        if req.arg("now") and self.dht_on:
+            now = time.ticks_ms()
+            if not self.dht_probe_want_ts or \
+                    time.ticks_diff(now, self.dht_probe_want_ts) >= TEMP_PROBE_MS:
+                self.dht_probe_want_ts = now
+                self.dht_probe_due = 1
+        a = req.arg("range") or ""
+        m = req.arg("m") or ""
+        if a == "hours":
+            d = req.arg("d") or _ymd()
+            if len(d) != 8 or not d.isdigit():
+                return httpsrv.json_resp({"ok": 0, "msg": "日期格式应为 YYYYMMDD"})
+            fn = "%s-%s.csv" % (TEMP_PREFIX, d)
+            if self._file_ok(fn):
+                # 明细还在时从明细算（老数据没有 :00 组，取该小时最后一组）
+                hours = _hourly_from_detail(fn)
+            else:
+                # 超过明细保留期后读整点存档
+                hours = self._dht_hourly_day(d)
+            if d == _ymd() and self.hour_pend:
+                # 整点刚采完、还没落盘的那一瞬间也把内存里的整点行算上
+                have = [x["hh"] for x in hours]
+                add = [r for r in self._hourly_pend_day(d)
+                       if r["hh"] not in have]
+                if add:
+                    hours = sorted(hours + add, key=lambda x: x["hh"])
+            return httpsrv.json_resp({"ok": 1, "mode": "hours", "range": "hours",
+                                      "d": d, "hours": hours})
+        rows = []
+        days = []
+        months = []
+        mode = "rows"
+        if a == "month":
+            mode = "days"
+            if not m:
+                m = _ymd()[:6]          # 缺省看当月；传 m 则看历史月份
+            days, months = self._dht_daily(m)
+        elif a == "year":
+            mode = "days"
+            days, months = self._dht_daily(_ymd()[:4])
+        elif a == "last":
+            # 首页卡片只要最新一组：回 1 行，不为一张卡拉 200 行明细
+            if self.dht_pend:
+                rows = [self.dht_pend[-1][1]]
+            else:
+                fn = "%s-%s.csv" % (TEMP_PREFIX, _ymd())
+                if self._file_ok(fn):
+                    rows = _csv_tail(fn, 1)
+                if not rows:
+                    rows = self._dht_rows(1)
+        elif a == "today":
+            fn = "%s-%s.csv" % (TEMP_PREFIX, _ymd())
+            if self._file_ok(fn):
+                rows = _csv_tail(fn, TEMP_TODAY_MAX)
+            if self.dht_pend:
+                rows = rows + self._dht_pend_rows(_ymd())
+                if len(rows) > TEMP_TODAY_MAX:
+                    rows = rows[len(rows) - TEMP_TODAY_MAX:]
+        else:
+            a = "7d"
+            rows = self._dht_rows(TEMP_ROWS_MAX)
+        cur = self.dht or {}
+        return httpsrv.json_resp({
+            "ok": 1,
+            "on": 1 if self.dht_on else 0,
+            "bus": self.dht_bus,
+            "sda": self.dht_sda,
+            "scl": self.dht_scl,
+            "period_ms": self.dht_period,
+            "now": {"t": cur.get("t"), "h": cur.get("h"), "p": cur.get("p"),
+                    "ts": cur.get("ts") or ""},
+            "err": self.dht_err,
+            "mode": mode,
+            "range": a,
+            "m": m,
+            "rows": rows,
+            "days": days,
+            "months": months,
+            "keep": TEMP_KEEP_DAYS,
+        })
+
+    def h_dht_export(self, req):
+        """下载 CSV：what=detail|daily|hourly。
+
+        detail 按 range 取日期区间（today / 7d / month&m=YYYYMM / year / all），
+        多个日文件按日期顺序拼成一个流，文件名放在 Content-Disposition 里；
+        daily / hourly 原样吐汇总与整点存档。
+        """
+        # 先把内存里尚未落盘的行写进 CSV，导出的才是完整数据
+        self._flush_logs()
+        what = req.arg("what") or "detail"
+        names = []
+        label = TEMP_HOURLY
+        if what == "daily":
+            if self._file_ok(TEMP_DAILY):
+                names = [TEMP_DAILY]
+            label = TEMP_DAILY
+        elif what == "hourly":
+            if self._file_ok(TEMP_HOURLY):
+                names = [TEMP_HOURLY]
+            label = TEMP_HOURLY
+        else:
+            rng = req.arg("range") or "all"
+            m = req.arg("m") or ""
+            if rng == "today":
+                a = b = _ymd()
+                label = "%s-%s.csv" % (TEMP_PREFIX, a)
+            elif rng == "7d":
+                b = _ymd()
+                a = _ymd(6)
+                label = "%s-7d-%s.csv" % (TEMP_PREFIX, b)
+            elif rng == "month":
+                if len(m) != 6 or not m.isdigit():
+                    m = _ymd()[:6]       # 缺省本月，与 /api/dht 的 month 一致
+                a = m + "01"
+                b = m + "31"
+                label = "%s-%s.csv" % (TEMP_PREFIX, m)
+            elif rng == "year":
+                y = _ymd()[:4]
+                a = y + "0101"
+                b = y + "1231"
+                label = "%s-%s.csv" % (TEMP_PREFIX, y)
+            else:
+                a = "00000000"
+                b = "99999999"
+                label = "%s-all-%s.csv" % (TEMP_PREFIX, _ymd())
+            try:
+                found = sorted(os.listdir())
+            except OSError:
+                found = []
+            pre = TEMP_PREFIX + "-"
+            for name in found:
+                if not (name.startswith(pre) and name.endswith(".csv")):
+                    continue
+                d = name[len(pre):-4]
+                if len(d) == 8 and d.isdigit() and a <= d <= b:
+                    names.append(name)
+        if not names:
+            return httpsrv.text(404, "no data")
+        r = httpsrv.Resp(b"", 200, "text/csv; charset=utf-8",
+                         [("Cache-Control", "no-store"),
+                          ("Content-Disposition",
+                           'attachment; filename="%s"' % label)])
+        r.file = names[0] if len(names) == 1 else names
+        return r
+
+    def _dht_rows(self, limit):
+        """近 7 天明细：从最近的日文件往后倒着凑够 limit 行。"""
+        rows = []
+        for back in range(CSV_KEEP_DAYS):
+            fn = "%s-%s.csv" % (TEMP_PREFIX, _ymd(back))
+            if not self._file_ok(fn):
+                continue
+            got = _csv_tail(fn, limit - len(rows))
+            if got:
+                rows = got + rows
+            if len(rows) >= limit:
+                break
+        if self.dht_pend:
+            # 还没落盘的几组也算在内；调用方要的是最新 limit 行
+            rows = rows + self._dht_pend_rows()
+        if len(rows) > limit:
+            rows = rows[len(rows) - limit:]
+        return rows
+
+    def _dht_pend_rows(self, day=None):
+        """内存里待落盘的明细行（按时间升序）；day 为空取全部。"""
+        if day is None:
+            return [line for _d, line in self.dht_pend]
+        return [line for d, line in self.dht_pend if d == day]
+
+    def _hourly_pend_day(self, day):
+        """尚未落盘的整点行，结构与 _dht_hourly_day 相同。"""
+        out = []
+        for line in self.hour_pend:
+            p = line.split(",")
+            if len(p) < 4 or p[0] != day:
+                continue
+            try:
+                hh = int(p[1])
+                t = float(p[2])
+                h = float(p[3])
+            except ValueError:
+                continue
+            pv = None
+            if len(p) >= 5:
+                try:
+                    pv = float(p[4])
+                except ValueError:
+                    pv = None
+            out.append({"hh": hh, "mm": 0, "t": t, "h": h, "p": pv})
+        return out
+
+    def _dht_daily(self, prefix=""):
+        """读每日汇总文件，返回 (days, months)。
+
+        prefix 用于筛月份（`202612`）或年份（`2026`）；文件最多 366 行 / 22KB，
+        一次全读即可，不必按块倒读。
+        """
+        days = []
+        months = []
+        try:
+            with open(TEMP_DAILY) as f:
+                for line in f:
+                    line = line.strip()
+                    if len(line) < 10:
+                        continue
+                    d = line[:8]
+                    if not d.isdigit():
+                        continue
+                    k = d[:6]
+                    if k not in months:
+                        months.append(k)
+                    if prefix and not d.startswith(prefix):
+                        continue
+                    p = line.split(",")
+                    if len(p) < 8:
+                        continue
+                    try:
+                        d0 = {"d": d, "ta": float(p[1]),
+                              "tmin": float(p[2]), "tmax": float(p[3]),
+                              "ha": float(p[4]),
+                              "hmin": float(p[5]), "hmax": float(p[6]),
+                              "n": int(p[7]), "pa": None, "pmin": None,
+                              "pmax": None}
+                        if len(p) >= 11:
+                            d0["pa"] = float(p[8])
+                            d0["pmin"] = float(p[9])
+                            d0["pmax"] = float(p[10])
+                        days.append(d0)
+                    except ValueError:
+                        continue
+        except OSError:
+            pass
+        return days, months
+
     def _news_last_ctime(self):
         """从近几天的 CSV 里找出已收录的最新时间，供重启后接续翻页。"""
         best = 0
@@ -2368,7 +3206,7 @@ class App:
 
     # ---------------- 空闲降频 ----------------
     def _sleep_save(self, start_s, end_s, mhz):
-        """把一段已结束的休眠追加到当天的日文件。
+        """把一段已结束的休眠记入待落盘缓冲，整点随其它日志一起写入日文件。
 
         内存里的区间是「相对开机的秒」，重启即失效，落盘前必须换成绝对
         时间，否则跨重启无法比较。时钟没对上就直接跳过：按错误日期写盘
@@ -2382,20 +3220,12 @@ class App:
         if end_unix <= 0 or start_unix <= 0:
             return
         day = _ymd()
-        try:
-            with open("%s-%s.csv" % (SLEEP_PREFIX, day), "a") as f:
-                # 第一列是去重键，第二列放结束时间：_csv_tail 的 before
-                # 游标按第二列做整数比较，翻页才能对上。
-                f.write("%d-%d,%d,%d,%d,%d\n"
-                        % (start_unix, end_unix, end_unix, start_unix,
-                           end_s - start_s, mhz))
-        except OSError as e:
-            print("[sleep] write", e)
-            return
-        # 一天清一次就够：休眠段来得比新闻勤，每段都扫目录不划算
-        if day != self.sleep_day:
-            self.sleep_day = day
-            _csv_prune(SLEEP_PREFIX)
+        # 第一列是去重键，第二列放结束时间：_csv_tail 的 before
+        # 游标按第二列做整数比较，翻页才能对上。
+        line = "%d-%d,%d,%d,%d,%d" % (
+            start_unix, end_unix, end_unix, start_unix, end_s - start_s, mhz)
+        # 先攒内存，整点随明细一起落盘（见 LOG_FLUSH_S），过期清理也在那时做
+        self.sleep_pend.append((day, line))
 
     def _sleep_stats(self):
         """近 7 天的休眠合计：段数与总秒数，按第 4 列累加。"""
@@ -2419,6 +3249,16 @@ class App:
                         n += 1
             except OSError:
                 pass
+        # 尚未落盘的休眠段也算进来（最多最近一小时的几段）
+        for _d, line in self.sleep_pend:
+            p = line.split(",")
+            if len(p) < 5:
+                continue
+            try:
+                total += int(p[3])
+                n += 1
+            except ValueError:
+                pass
         return n, total
 
     def h_sleep(self, req):
@@ -2439,11 +3279,26 @@ class App:
             before = 0
         need = limit + 1          # 多要一条用来判断「还有更早的」
         rows = []
+        pend = {}
+        for day, line in self.sleep_pend:
+            pend.setdefault(day, []).append(line)
         for back in range(CSV_KEEP_DAYS):
-            fn = "%s-%s.csv" % (SLEEP_PREFIX, _ymd(back))
-            if not self._file_ok(fn):
-                continue
-            got = _csv_tail(fn, need - len(rows), before)
+            d = _ymd(back)
+            fn = "%s-%s.csv" % (SLEEP_PREFIX, d)
+            got = []
+            if self._file_ok(fn):
+                got = _csv_tail(fn, need - len(rows), before)
+            # 内存里还没落盘的几段比文件里的新，拼在当天末尾
+            if d in pend:
+                for ln in pend[d]:
+                    if before:
+                        q = ln.split(",", 2)
+                        try:
+                            if int(q[1]) >= before:
+                                continue
+                        except (ValueError, IndexError):
+                            continue
+                    got.append(ln)
             if got:
                 rows = got + rows
             if len(rows) >= need:
@@ -2466,6 +3321,32 @@ class App:
         return httpsrv.json_resp({"ok": 1, "rows": out, "more": more,
                                   "sum": {"n": n, "sleep": total,
                                           "days": CSV_KEEP_DAYS}})
+
+    def _freq_temp(self, hz):
+        """临时换频：不记休眠统计、不打日志、不累加降频次数。
+
+        只给「必须在满频下完成的一小段动作」用（DHT11 单总线采样）。切回低频
+        后 pm_down_at 保持原值，这次降频期在统计里仍然连续。
+        """
+        if hz == self.pm_cur:
+            return True
+        try:
+            machine.freq(hz)
+            bytearray(2048)     # 与 _set_freq 同样摸一下 PSRAM 堆
+            self.pm_cur = machine.freq()
+            if self.pm_cur != hz:
+                raise OSError("freq not applied")
+            return True
+        except Exception as e:
+            print("[pm] temp freq %d fail:" % hz, e)
+            # 换频不可靠就彻底停用空闲降频，否则传感器会一直读不到
+            self.pm_on = False
+            try:
+                machine.freq(self.freq_max)
+                self.pm_cur = machine.freq()
+            except Exception:
+                pass
+            return False
 
     def _set_freq(self, hz):
         """切换 CPU 频率。切不动就永久关掉这个功能，不要每轮刷日志。"""
@@ -2552,7 +3433,8 @@ class App:
         print("[web] ready in %d ms" % self.ready_ms)
         # 首轮取数交给 run() 的循环：先让 web 能立刻响应，
         # 否则页面首屏请求会撞在阻塞的 CGI 拉取上而超时。
-        ntpsrv.start(123)   # 本机 NTP 服务（时间由 run() 里的同步任务负责）
+        if self.ntp_serve:
+            ntpsrv.start(123)   # 本机 NTP 服务（时间由 run() 里的同步任务负责）
         led_off()  # 启动灯灭，主循环接手心跳
 
     def run(self):
@@ -2598,6 +3480,52 @@ class App:
             if self.svc_due:
                 self.svc_due = False
                 self.poll_services()
+            # 页面现读：请求路径只置标记（在请求里换频会断掉当前 TCP 连接），
+            # 升频与读取在这里做。读到的值由页面 2.5 秒后补拉时取走。
+            if self.dht_probe_due:
+                self.dht_probe_due = 0
+                if self.dht_on:
+                    self.sample_temp(True)
+            # 温湿度：开机 3 秒后先读一次即时值（不落盘）；之后采样对齐时钟
+            # 刻度，每 period_ms（默认 10 分钟）在 :00、:10 … 等采样槽到来时采
+            # 一组并写一行 CSV（槽号 = unix 秒 // 周期秒）。同一槽只写一行，
+            # 失败 30 秒后在本槽内重试，跨槽直接采下一组。页面现读走
+            # h_temp(now=1)，不经过这里，也不改变采样槽。读一次阻塞约 90ms，
+            # 放在主循环空档，不占 HTTP 请求时间。
+            if self.dht_on and _clock_ok():
+                self._dht_hourly_backfill_step()
+            if self.dht_on and not self.dht_hfill:
+                if self.dht_ts == 0:
+                    if time.ticks_diff(now, BOOT_MS) >= 3000:
+                        self.dht_ts = now
+                        self.sample_temp(True)
+                        if _clock_ok():
+                            # 开机落在槽中间：这个槽算已处理，落盘等下一个槽
+                            self.dht_slot = self._dht_slot_now()
+                elif self.dht_slot == 0:
+                    # 开机时时钟还没同步：校时后的第一刻对齐到当前槽
+                    if _clock_ok():
+                        self.dht_slot = self._dht_slot_now()
+                        if self.dht_fail or not self.dht:
+                            self.dht_try_ts = now
+                            self.sample_temp(True)
+                else:
+                    slot = self._dht_slot_now()
+                    if slot and slot != self.dht_slot:
+                        if not self.dht_fail or \
+                                time.ticks_diff(now, self.dht_try_ts) >= TEMP_RETRY_MS:
+                            self.dht_try_ts = now
+                            self.sample_temp()
+                    elif self.dht_fail and \
+                            time.ticks_diff(now, self.dht_try_ts) >= TEMP_RETRY_MS:
+                        # 当前槽已对齐但首读失败（如开机读取失败）：只现读重试
+                        self.dht_try_ts = now
+                        self.sample_temp(True)
+            # 日志缓冲落盘：每秒查一次，跨到下一个整点就把明细 / 整点 / 休眠
+            # 一次写进 flash（见 _log_flush_tick 与 LOG_FLUSH_S）
+            if time.ticks_diff(now, self.t_flush_chk) >= 1000:
+                self.t_flush_chk = now
+                self._log_flush_tick()
             # 定时补采：新闻按 news_tick_ms（默认 1 小时），地震按 quake_tick_ms
             # （默认 3 小时）。到点只置标记，取数在主循环里串行做，不依赖是否有人
             # 打开页面。地震同时置国内与全球；USGS 的 TTL 只有 30 分钟，仍按
@@ -2637,7 +3565,10 @@ class App:
                         print("[wifi] 已恢复:", self.net.ip())
 
             # 时间同步：开机先对一次，之后按 sync_ms 周期；失败 60 秒后重试
-            ntp_ms = self.cfg["ntp"].get("sync_ms", 1800000)
+            if self.ntp_serve:
+                ntp_ms = self.cfg["ntp"].get("sync_ms", 1800000)
+            else:
+                ntp_ms = 86400000       # 对外授时关闭：本机仍每天校准一次
             if (self.ntp_sync_now or self.t_ntp == 0
                     or time.ticks_diff(now, self.t_ntp) >= ntp_ms):
                 self.ntp_sync_now = 0
@@ -2669,6 +3600,10 @@ class App:
 
             if self.reboot_at and time.ticks_diff(now, self.reboot_at) > 800:
                 print("[sys] 配置已保存，重启")
+                try:
+                    self._flush_logs()      # 重启前把攒着的日志行落盘
+                except Exception as e:
+                    print("[flush]", e)
                 time.sleep_ms(200)
                 machine.reset()
 
