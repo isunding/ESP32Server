@@ -13,8 +13,9 @@ ESP32 + MicroPython 的无头终端服务器：单线程 HTTP 服务，向局域
 S3 版 Python 堆在 8MB PSRAM、内部 SRAM 留给 WiFi 与 lwIP。
 
 **两个目录要同步改**：页面、路由、API 的改动必须同时落到 `esp32/` 与 `esp32-s3/`，
-除非改动本身是板级差异（LED / 频率 / 内存）。唯一允许的例外是 `news.html` 与
-`quake.html` 两页及其 `/api/news`、`/api/quake`——它们只有 S3 版有（CI 里列了白名单）。
+除非改动本身是板级差异（LED / 频率 / 内存 / 外设）。唯一允许的例外是 `news.html`、
+`quake.html`、`dht.html` 三页及其 `/api/news`、`/api/quake`、`/api/dht` 与 `env.py`——
+它们只有 S3 版有（CI 里列了白名单）。
 
 ## 路由器端 CGI
 
@@ -48,9 +49,13 @@ S3 版 Python 堆在 8MB PSRAM、内部 SRAM 留给 WiFi 与 lwIP。
 | `main.py` 主循环 | 除新闻定时补采外无周期性取数 | 路由器 CGI 需 1~1.6 秒；周期性并发取数会阻塞单线程主循环 |
 | `main.py` `h_weatherhist()` | 只吐落盘文件，取数交给 `refresh_weather_history()` | 历史天气要串行汇总 7 天，冷启动 5~15 秒，放进请求路径会堵死主循环 |
 | `main.py` `idle_power()`（S3） | `idle_mhz` 不低于 80，调用点放在 `web.poll()` 之后 | 80MHz 是 WiFi 的 APB 与 Octal PSRAM 时序的下限，更低会断网或崩堆；放在 poll 之前会漏掉本轮 accept |
+| `main.py` `sample_temp()`（S3） | AHT20 触发测量后固定等 80ms，再读 7 字节并复查忙标志 | 测量时长由传感器决定，等待不足会读到忙标志或半帧；I2C 走硬件外设，时序与 CPU 频率无关，不需要为采样升频 |
+| `main.py` `sample_temp()` 导入方式 | 在方法内 `import env`，缺模块时置错误返回，不让启动中断 | 升级顺序是先换 `main.py` 再传 `env.py`，中间那次重启不能因为缺模块起不来 |
+| `main.py` `h_temp(now=1)` | 只置 `dht_probe_due`，现读交主循环；不在请求路径里读传感器 | 一次读取阻塞约 90ms，单线程服务里会拖住同一轮的所有连接 |
 | `main.py` 频率基准 | 满频取配置 `power.max_mhz`，不读 `machine.freq()` | `esp_pm` 时钟配置不随软复位恢复 |
 | `main.py` `_clock_ok()` | 写日文件与 `_csv_prune()` 前校验系统年份 | 断电重启后 NTP 同步前时间停在 2000 年，按日期落盘会写错文件，清理会删掉真实历史 |
 | `main.py` `h_weather(force=1)` | 先清路由器 `a=flush` 与板端缓存，取数交主循环 | 路由器 CGI 有独立缓存；在请求路径等待上游取数会阻塞单线程主循环 |
+| `main.py` `_flush_logs()` | 明细 / 整点 / 休眠行先攒内存，整点一次追加；不要在采样或休眠回调里直接 `open("a")` 写 flash | littlefs 每次追加都会提交元数据并擦写同一组元数据块，逐行追加使擦写集中在少数块；批量写入降低擦写频率，断电最多丢一小时缓冲 |
 
 页面约束：
 

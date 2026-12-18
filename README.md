@@ -18,8 +18,8 @@
 | `esp32-s3/` | ESP32-S3 N16R8 | 240 MHz | 16MB / 8MB PSRAM | Python 堆在 PSRAM、原生 USB 串口、WS2812 指示灯、空闲降频 |
 
 两版页面与 API 基本一致，差异限于 LED 驱动、WiFi 省电、内存布局与频率管理；
-新闻、地震两个页面及 `/api/news`、`/api/quake`、`/api/led`、`/api/oil`、`/api/almanac`
-仅 S3 版提供。
+新闻、地震、温湿度三个页面及 `/api/news`、`/api/quake`、`/api/dht`、`/api/led`、
+`/api/oil`、`/api/almanac` 仅 S3 版提供。
 
 ---
 
@@ -27,14 +27,15 @@
 
 | 页面 | 路径 | 内容 |
 |---|---|---|
-| 首页 | `/` | 设备状态、今日农历、天气实况、功能入口 |
+| 首页 | `/` | 设备状态、今日农历、室内温湿度（最近一组）、天气实况、功能入口 |
 | 天气 | `/weather.html` | 实况、24 小时、7 天预报、空气质量、气象预警、生活指数 |
+| 温湿度 | `/dht.html` | 板载 AHT20 + BMP280：每 10 分钟在整点刻度（:00 / :10 …）采一组（温度 / 湿度 / 气压），整点批量落盘到 CSV，整点那一组另记入 `dhthourly.csv` 长期留存，打开页面或点刷新时现读一次即时值；曲线温度走左轴、湿度走右轴、气压走右轴外侧的次坐标轴；范围可选今日 / 7 天 / 本月 / 历史月份 / 今年，明细画双轴曲线，月与年画每日最高最低范围带与日均线；区间统计为横向范围条（温度 / 湿度 / 气压各一条，数值写在白条内贴着范围段、记录时间在轨道下方、▼ 与上方气泡为平均值），明细视图的整点数据按天分组、点日期展开该天每小时 :00 的值，月与年视图的每日表点日期下钻到该日小时；右上「导出」可下载当前范围明细、全部明细、日汇总或整点存档的 CSV；数值按 18–26 °C / 40–60 % 着色；明细保留 1 年（仅 S3） |
 | 行情 | `/market.html` | 三大指数、汇率、自选股（存于板上）、安徽油价（按天缓存）（油价仅 S3） |
 | 电台 | `/radio.html` | 67 个电台 / 9 个分类，支持搜索与折叠 |
 | 新闻 | `/news.html` | 单列卡片、时间与重要度置于标题行、正文完整显示、标签置于卡片下方、重要度与主题筛选、`【】` 标题加粗、股票标签点选加入 / 移出自选、每小时定时补采（仅 S3） |
 | 地震 | `/quake.html` | 国内 / 全球 / USGS 三路切换、近 7 天柱状图与 M3 / M4 / M5 分档统计、震级块 + 位置 + 深度 + 经纬度的卡片、按震级筛选与配色（仅 S3） |
 | 本机 | `/info.html` | 固件、板型、CPU、芯片温度、内部 RAM 分块、MAC、堆、Flash、休眠记录（近 7 天按天折叠的甘特图与区间明细） |
-| NTP | `/ntp.html` | 万年历（农历 / 干支 / 宜忌 / 节气，按天缓存）、板载 NTP 服务端状态、上游同步、时区设置 |
+| NTP | `/ntp.html` | 万年历（农历 / 干支 / 宜忌 / 节气，按天缓存）、板载 NTP 服务端状态、上游同步（可选列表配置：主用 / 备选顺序可调，预设含局域网 GPS 终端与公共 NTP，也可自定义地址）、对外 NTP 校时开关（关闭后不对外授时，板子仍每日自我校准）、时区设置 |
 | IPTV | `/iptv.html` | 频道库浏览与网页播放 |
 | 升级 | `/ota.html` | 上传升级包、显示版本与剩余空间、重启生效（仅 S3） |
 
@@ -51,6 +52,7 @@
 | 烧写偏移 | `0x1000` | `0x0` |
 | 串口 | CH9102 / CP2102（USB 转串口） | 原生 USB-Serial/JTAG |
 | 指示灯 | GPIO2 单色 | GPIO48 WS2812，低亮度心跳，可在顶栏开关 |
+| 外设 | 无 | AHT20 温湿度 + BMP280 气压（I2C0，SDA 接 GPIO4、SCL 接 GPIO5，可选） |
 
 无需 SD 卡或外设。S3 版 Python 堆位于 PSRAM，内部 SRAM 供 WiFi 与 lwIP 使用。
 数据源为运行 CGI 的路由器，见 [docs/CONFIG.md](docs/CONFIG.md)。
@@ -150,6 +152,8 @@ python esp32-s3/scripts/flash.py esp32-s3/main.py esp32-s3/www/index.html ...
 | GET | `/api/info` | 固件、板型、CPU 频率、芯片温度、复位原因、内部 RAM 分块、MAC、堆、Flash、文件清单 |
 | GET | `/api/weather` | 天气聚合数据（实况 / 24 小时 / 7 天 / 空气 / 预警 / 指数）；`?force=1` 清除两级缓存后重取 |
 | GET | `/api/weatherhist` | 过去 7 天历史（首次请求返回 `pending`，由主循环后台取回后再提供） |
+| GET | `/api/dht` | 温湿度与气压：`rows` 每行为 `unix 秒,本地时间,温度,湿度[,气压]`（气压列可能缺），`now` 为内存里的最近一次读数（`t` / `h` / `p` / `ts`），`days` 为每日汇总（日均 / 最低 / 最高 / 样本数，含气压 `pa` / `pmin` / `pmax`）。`?range=last` 只回最近 1 行（首页卡片）、`?range=today` 当天明细、`?range=month&m=YYYYMM` 指定月份汇总、`?range=year` 今年汇总、`?range=hours&d=YYYYMMDD` 该日每小时整点行（`hours`，每项 `hh` / `mm` / `t` / `h` / `p`；明细还在时从明细取，超过保留期从 `dhthourly.csv` 取）；无参数为近 7 天明细；`?now=1` 现读一次传感器（只更新 `now`，5 秒内不重复）。响应附带 `months`（有数据的月份）（仅 S3） |
+| GET | `/api/dht/export` | 导出 CSV（`Content-Disposition: attachment`）：`?what=detail&range=today\|7d\|month&m=YYYYMM\|year\|all` 按日期合并明细日文件，`?what=daily` 为 `dhtdaily.csv`，`?what=hourly` 为 `dhthourly.csv`（仅 S3） |
 | GET | `/api/channels` | 频道库 |
 | GET | `/api/services` | rtp2httpd / udpxy 运行状态 |
 | GET | `/api/calendar` | 农历、节气、节日 |
@@ -158,7 +162,7 @@ python esp32-s3/scripts/flash.py esp32-s3/main.py esp32-s3/www/index.html ...
 | GET | `/api/almanac` | 当日万年历（农历、干支、宜忌、生肖、冲煞），24 小时 TTL（仅 S3） |
 | GET | `/api/watch` | 自选股行情（`?a=codes` 只返回代码清单，不查行情；无行情的条目返回占位行） |
 | POST | `/api/watch` | `{"op":"add"/"del","code":"sh600519"}`，上限 20 支 |
-| GET | `/api/ntp` | NTP 状态、上游、时区 |
+| GET | `/api/ntp` | NTP 状态、上游、时区、对外授时开关（`serve`）；`POST` 的 `action` 取 `sync`（立即同步）/ `srv`（对外授时开关，`value=on\|off`，落盘持久）/ `upstream` / `interval` / `tz` |
 | POST | `/api/ntp` | `sync` / `srv` / `upstream` / `interval` / `tz` |
 | GET | `/api/config` | 读取配置（密码打码） |
 | POST | `/api/config` | 保存配置并重启 |
@@ -190,7 +194,7 @@ python esp32-s3/scripts/flash.py esp32-s3/main.py esp32-s3/www/index.html ...
 │   ├── web/               页面源码
 │   ├── www/               构建产物（部署此目录）
 │   └── scripts/           构建、上传、刷机、预编译
-├── esp32-s3/              ESP32-S3 N16R8 版（目录结构与 esp32/ 相同，另有新闻、地震页面）
+├── esp32-s3/              ESP32-S3 N16R8 版（目录结构与 esp32/ 相同，另有新闻、地震页面与 env.py 环境传感器驱动）
 ├── mirouter/              路由器端组件（数据 CGI、IPTV、页面注入、二进制）
 │   ├── cgi/               shell CGI，部署到 /data/iptv/www/cgi-bin/
 │   ├── iptv/              启停脚本、播放列表生成器、控制台页面
