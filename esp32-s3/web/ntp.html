@@ -58,6 +58,37 @@
   .tzsel option,.tzsel optgroup{background:var(--bg3);color:var(--fg)}
   .tzhint{margin-top:7px;line-height:1.6}
   .tzhint b{color:var(--acc);font-weight:600}
+  /* 上游时间源：已启用项按尝试顺序排列，首项主用、其余备选 */
+  .upList{display:flex;flex-direction:column;gap:6px}
+  .upList:empty::before{content:"尚未启用上游";display:block;font-size:12px;
+    color:var(--fg2);padding:8px 2px}
+  .upRow{display:flex;align-items:center;gap:8px;background:var(--bg3);
+    border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+  .upRow .ord{flex:0 0 auto;min-width:46px;text-align:center;font-size:11px;
+    font-weight:600;border-radius:999px;padding:2px 7px;background:rgba(63,185,80,.15);
+    color:var(--ok);border:1px solid rgba(63,185,80,.35);white-space:nowrap}
+  .upRow.alt .ord{background:var(--bg);color:var(--fg2);border-color:var(--line);
+    font-weight:500}
+  .upRow .ad{flex:1;min-width:0;font:12.5px ui-monospace,Menlo,Consolas,monospace;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .upRow .ad i{display:block;font-style:normal;font-family:inherit;font-size:11px;
+    color:var(--fg2);font-weight:400}
+  .upRow .mv{flex:0 0 auto;width:24px;height:24px;padding:0;display:flex;
+    align-items:center;justify-content:center;font-size:12px;line-height:1;
+    border-radius:6px}
+  .upRow .mv[disabled]{opacity:.28;cursor:default}
+  .upRow .rm{flex:0 0 auto;padding:3px 9px;font-size:11.5px;color:var(--err);
+    border-color:rgba(248,81,73,.35)}
+  .upAdd{display:flex;gap:8px;margin-top:10px}
+  .upAdd .search{flex:1;min-width:0}
+  .upOpts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .upOpt{display:inline-flex;align-items:center;gap:5px;font-size:12px;
+    color:var(--fg2);background:var(--bg);border:1px solid var(--line);
+    border-radius:999px;padding:4px 10px;cursor:pointer;
+    font-family:ui-monospace,Menlo,Consolas,monospace}
+  .upOpt i{font-style:normal;font-family:inherit;font-size:11px;opacity:.75}
+  .upOpt b{color:var(--acc);font-weight:600}
+  .upOpt:hover{border-color:var(--acc);color:var(--fg)}
 </style>
 </head>
 <body>
@@ -87,8 +118,8 @@
       <div class="nrow"><span class="k">最近请求</span><span class="v" id="lastClient">—</span></div>
     </div>
     <div class="btns">
-      <button class="btn primary" id="btnSrvOn">启动服务</button>
-      <button class="btn" id="btnSrvOff">停止服务</button>
+      <button class="btn primary" id="btnSrvOn">开启 NTP 校时</button>
+      <button class="btn" id="btnSrvOff">关闭 NTP 校时</button>
       <button class="btn" id="btnSync">立即同步</button>
     </div>
   </div>
@@ -100,10 +131,15 @@
   </div>
 
   <div class="card">
-    <h2>上游时间源（公网 NTP）</h2>
-    <div id="ups" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
-    <input class="search" id="upsInput" style="width:100%"
-      placeholder="逗号分隔，按顺序尝试，例如 ntp.aliyun.com,ntp.tencent.com">
+    <h2>上游时间源</h2>
+    <p class="muted small" style="margin:0 0 8px">按顺序逐个尝试，首个成功即采用；某项不可用时自动尝试下一项。</p>
+    <div id="upList" class="upList"></div>
+    <div class="upAdd">
+      <input class="search" id="upsCustom" placeholder="其他上游（域名或 IP）">
+      <button class="btn" id="btnUpAdd" type="button">添加</button>
+    </div>
+    <div class="muted small" style="margin-top:10px">可选上游</div>
+    <div class="upOpts" id="upOpts"></div>
     <div class="btns">
       <button class="btn primary" id="btnUps">保存上游</button>
       <span class="muted small" style="align-self:center">保存后立即重新同步</span>
@@ -134,17 +170,25 @@
       border-radius:10px;padding:12px;font-size:12px;margin:0;white-space:pre-wrap;word-break:break-all"></pre>
   </div>
 
-  <p class="foot">
-    ESP32 <code id="fIp">—</code> 提供 <code>123/udp</code> · 上游为公网 NTP<br>
-    时间同步后再对外服务；断电后首次同步只做校准
-  </p>
+  <p class="foot">Copyright © 2026 <a href="https://www.isunding.com/" target="_blank" rel="noopener">Jimmy Xie</a>. All Rights Reserved.</p>
 </div>
 
-<script src="/ui.js?v=20261107d"></script>
+<script src="/ui.js?v=20261212a"></script>
 <script>
 MR.mountTop("NTP 校时");
 
 var D = null;
+
+/* 上游时间源：预设候选 + 已启用列表，列表顺序即尝试顺序（首项主用，其余备选） */
+var UPS_PRESET = [
+  { h: "10.0.0.101", note: "局域网 GPS 授时终端" },
+  { h: "10.0.0.1", note: "路由器 NTP 服务" },
+  { h: "ntp.aliyun.com", note: "阿里云公共 NTP" },
+  { h: "ntp.tencent.com", note: "腾讯云公共 NTP" },
+  { h: "cn.pool.ntp.org", note: "NTP Pool 中国区" },
+  { h: "time.windows.com", note: "微软时间服务" }
+];
+var upsDraft = [], upsDirty = false, upsSrvKey = "";
 
 /* ---------------- 农历 / 节气 / 节日 ----------------
  * 板子上是「年度缓存」：一年只算一次，接口只返回今日的小 JSON。
@@ -382,6 +426,54 @@ function fmtOffset(ms) {
   return (ms > 0 ? "+" : "") + ms + " ms";
 }
 
+function upNote(h) {
+  var k = String(h || "").toLowerCase();
+  for (var i = 0; i < UPS_PRESET.length; i++) {
+    if (UPS_PRESET[i].h.toLowerCase() === k) return UPS_PRESET[i].note;
+  }
+  return "自定义";
+}
+
+function upHas(h) {
+  var k = String(h || "").toLowerCase();
+  for (var i = 0; i < upsDraft.length; i++) {
+    if (String(upsDraft[i]).toLowerCase() === k) return true;
+  }
+  return false;
+}
+
+function renderUps() {
+  var box = MR.$("upList");
+  if (!box) return;
+  var html = "";
+  for (var i = 0; i < upsDraft.length; i++) {
+    var h = upsDraft[i];
+    var ord = i === 0 ? "主用" : "备选 " + i;
+    html += '<div class="upRow' + (i === 0 ? "" : " alt") + '">' +
+      '<span class="ord">' + ord + '</span>' +
+      '<span class="ad">' + MR.esc(h) + '<i>' + MR.esc(upNote(h)) + '</i></span>' +
+      '<button class="btn mv" type="button" data-mv="-1" data-i="' + i + '"' +
+        (i === 0 ? " disabled" : "") + ' aria-label="上移">▲</button>' +
+      '<button class="btn mv" type="button" data-mv="1" data-i="' + i + '"' +
+        (i === upsDraft.length - 1 ? " disabled" : "") + ' aria-label="下移">▼</button>' +
+      '<button class="btn rm" type="button" data-rm="' + i + '">移除</button>' +
+      '</div>';
+  }
+  box.innerHTML = html;
+  var opts = "";
+  for (var j = 0; j < UPS_PRESET.length; j++) {
+    var p = UPS_PRESET[j];
+    if (upHas(p.h)) continue;
+    opts += '<button class="upOpt" type="button" data-add="' + MR.esc(p.h) + '">' +
+      '<b>+</b>' + MR.esc(p.h) + '<i>' + MR.esc(p.note) + '</i></button>';
+  }
+  MR.$("upOpts").innerHTML = opts;
+}
+
+function upsChanged() {
+  upsDirty = true;
+  renderUps();
+}
 function render(lag) {
   if (!D) {
     MR.$("stateRow").innerHTML = '<span class="dot err"></span>状态不可用';
@@ -391,10 +483,12 @@ function render(lag) {
   var S = D.sync || {};
   var last = S.last;
 
-  /* 本机服务 */
+  /* 对外 NTP 校时开关：关闭时不监听 123/udp，板子仍每日自我校准 */
   var on = !!L.running;
   MR.$("stateRow").innerHTML = '<span class="dot ' + (on ? "on" : "") + '"></span>' +
-    (on ? "ESP32 本机 NTP 服务运行中" : "服务已停止");
+    (on ? "对外 NTP 校时运行中：局域网 123/udp 可对时" :
+      "NTP 校时已关闭：不对外授时，板子仍每日自我校准");
+  MR.$("btnSrvOn").className = "btn" + (on ? "" : " primary");
 
   MR.$("listen").textContent = on ? (L.ip + ":123/udp（本机）") : ":123 未监听";
   setClock(S.esp_time, S.calibrated, S.esp_ms, lag);
@@ -434,15 +528,13 @@ function render(lag) {
       '<span class="m">' + MR.esc(m) + "</span></div>";
   }).join("");
 
-  /* 上游 */
-  var ups = D.upstream || [];
-  MR.$("ups").innerHTML = ups.length ? ups.map(function (u) {
-    return '<span style="font-size:12px;color:var(--fg2);background:var(--bg3);' +
-      'border:1px solid var(--line);border-radius:999px;padding:3px 10px">' +
-      MR.esc(u) + "</span>";
-  }).join("") : '<span class="muted small">未配置上游</span>';
-  if (document.activeElement !== MR.$("upsInput")) {
-    MR.$("upsInput").value = ups.join(", ");
+  /* 上游：未编辑时跟随服务端列表；编辑中（upsDirty）不被轮询覆盖 */
+  var ups = (D.upstream || []).slice();
+  var key = ups.join(",");
+  if (!upsDirty && key !== upsSrvKey) {
+    upsSrvKey = key;
+    upsDraft = ups;
+    renderUps();
   }
 
   /* 参数 */
@@ -467,7 +559,6 @@ function render(lag) {
   /* 用法：优先用接口给的 IP，其次设备自身信息，最后退回当前访问地址
      （不再写死某一台板子的 IP，换了地址示例就是错的） */
   var ip = L.ip || (MR.device && MR.device.ip) || location.hostname;
-  MR.$("fIp").textContent = ip;
   MR.$("usage").textContent =
     "# Linux / 路由器\n" +
     "ntpdate " + ip + "\n\n" +
@@ -493,11 +584,54 @@ function load() {
   });
 }
 
-MR.$("btnSrvOn").addEventListener("click", function () { act({ action: "srv", value: "on" }, "服务已启动"); });
-MR.$("btnSrvOff").addEventListener("click", function () { act({ action: "srv", value: "off" }, "服务已停止"); });
+MR.$("btnSrvOn").addEventListener("click", function () { act({ action: "srv", value: "on" }, "NTP 校时已开启"); });
+MR.$("btnSrvOff").addEventListener("click", function () { act({ action: "srv", value: "off" }, "NTP 校时已关闭"); });
 MR.$("btnSync").addEventListener("click", function () { act({ action: "sync" }, "已排队同步"); });
 MR.$("btnUps").addEventListener("click", function () {
-  act({ action: "upstream", value: MR.$("upsInput").value }, "上游已保存");
+  if (!upsDraft.length) { MR.toast("至少启用一个上游"); return; }
+  post({ action: "upstream", value: upsDraft.join(",") }).then(function (r) {
+    MR.toast(r.ok ? (r.msg || "上游已保存") : (r.msg || "操作失败"));
+    if (r.ok) {
+      upsDirty = false;
+      upsSrvKey = "";
+      setTimeout(load, 1800);
+    }
+  }).catch(function () { MR.toast("请求失败"); });
+});
+MR.$("btnUpAdd").addEventListener("click", function () {
+  var el = MR.$("upsCustom");
+  var v = (el.value || "").trim();
+  if (!v) return;
+  if (!/^[A-Za-z0-9._:-]+$/.test(v)) { MR.toast("地址格式不合法"); return; }
+  if (upHas(v)) { MR.toast("该上游已在列表中"); return; }
+  upsDraft.push(v);
+  el.value = "";
+  upsChanged();
+});
+MR.$("upsCustom").addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter") { ev.preventDefault(); MR.$("btnUpAdd").click(); }
+});
+MR.$("upList").addEventListener("click", function (ev) {
+  var btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+  if (!btn || btn.disabled) return;
+  if (btn.hasAttribute("data-rm")) {
+    upsDraft.splice(Number(btn.getAttribute("data-rm")), 1);
+    upsChanged();
+    return;
+  }
+  var mv = Number(btn.getAttribute("data-mv"));
+  var i = Number(btn.getAttribute("data-i"));
+  if (!mv || isNaN(i)) return;
+  var j = i + mv;
+  if (j < 0 || j >= upsDraft.length) return;
+  var tmp = upsDraft[i]; upsDraft[i] = upsDraft[j]; upsDraft[j] = tmp;
+  upsChanged();
+});
+MR.$("upOpts").addEventListener("click", function (ev) {
+  var btn = ev.target && ev.target.closest ? ev.target.closest("[data-add]") : null;
+  if (!btn) return;
+  var h = btn.getAttribute("data-add");
+  if (h && !upHas(h)) { upsDraft.push(h); upsChanged(); }
 });
 MR.$("tz").addEventListener("change", function () {
   var m = Number(this.value);

@@ -84,6 +84,31 @@ button.danger{color:var(--err);border-color:rgba(248,81,73,.5)}
 .btns{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
 .tag{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--bg3);
   border:1px solid var(--line);border-radius:6px;padding:2px 7px;color:var(--fg2)}
+/* 上游时间源：已启用项按顺序排列，首项主用、其余备选；候选逐项添加 */
+.uplist{display:flex;flex-direction:column;gap:6px}
+.uplist:empty::before{content:"尚未启用上游";font-size:12.5px;color:var(--fg2);padding:2px 0}
+.upr{display:flex;align-items:center;gap:8px;background:var(--bg3);
+  border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+.upr .ord{flex:0 0 auto;min-width:46px;text-align:center;font-size:11px;font-weight:600;
+  border-radius:99px;padding:2px 7px;background:rgba(63,185,80,.15);color:var(--ok);
+  border:1px solid rgba(63,185,80,.35);white-space:nowrap}
+.upr.alt .ord{background:var(--bg);color:var(--fg2);border-color:var(--line);font-weight:500}
+.upr .ad{flex:1;min-width:0;font:12.5px ui-monospace,Menlo,Consolas,monospace;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upr .ad i{display:block;font-style:normal;font-family:inherit;font-size:11px;color:var(--fg2)}
+.upr .mv{flex:0 0 auto;width:24px;height:24px;padding:0;font-size:12px;line-height:1;
+  border-radius:6px;display:flex;align-items:center;justify-content:center}
+.upr .mv[disabled]{opacity:.28;cursor:default}
+.upr .rm{flex:0 0 auto;padding:3px 9px;font-size:11.5px;border-radius:7px}
+.upadd{display:flex;align-items:center;gap:8px;margin:10px 0 0}
+.upadd input{flex:1;min-width:0}
+.upopts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.upopt{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg2);
+  background:var(--bg3);border:1px solid var(--line);border-radius:99px;padding:4px 10px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;cursor:pointer}
+.upopt b{color:var(--acc);font-weight:600}
+.upopt i{font-style:normal;font-family:inherit;font-size:11px;opacity:.75}
+.upopt:hover{border-color:var(--acc);color:var(--fg)}
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);
   background:#222a33;color:#fff;padding:11px 20px;border-radius:11px;font-size:14px;
   opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:88vw;text-align:center}
@@ -159,16 +184,18 @@ button.danger{color:var(--err);border-color:rgba(248,81,73,.5)}
 
 <div class="card">
   <h2>上游时间源</h2>
-  <div class="row">
-    <input type="text" id="inUp" placeholder="0.cn.pool.ntp.org,ntp.aliyun.com">
-    <button class="primary" onclick="saveUp()">保存</button>
+  <div id="upList" class="uplist"></div>
+  <p class="hint" style="margin-top:8px">按顺序保存：首项为主用，其余为备选；ntpd 同时探测列表内节点，主用不可用时自动切换到备选。</p>
+  <div class="upadd">
+    <input type="text" id="inUpAdd" placeholder="自定义上游（域名或 IP）">
+    <button class="primary" type="button" onclick="addUp()">添加</button>
   </div>
-  <p class="hint">多个地址用逗号分隔。国内推荐：<br>
-    <span class="tag">ntp.aliyun.com</span>
-    <span class="tag">ntp.tencent.com</span>
-    <span class="tag">0.cn.pool.ntp.org</span>
-    <span class="tag">time.windows.com</span>
-  </p>
+  <p class="hint">可选上游：</p>
+  <div id="upOpts" class="upopts"></div>
+  <div class="btns">
+    <button class="primary" type="button" onclick="saveUp()">保存上游</button>
+    <span class="hint" style="margin:0">保存后重启 sysntpd</span>
+  </div>
 </div>
 
 <div class="card">
@@ -301,6 +328,64 @@ function upList(v){
   return String(v || '').split(/[,\s]+/).filter(Boolean);
 }
 
+/* 上游时间源：预设候选 + 已启用列表，列表顺序即备选顺序（首项主用，其余备选） */
+var UPS_PRESET = [
+  { h: '10.0.0.101', note: '局域网 GPS 授时终端' },
+  { h: 'ntp.aliyun.com', note: '阿里云公共 NTP' },
+  { h: 'ntp.tencent.com', note: '腾讯云公共 NTP' },
+  { h: 'cn.pool.ntp.org', note: 'NTP Pool 中国区' },
+  { h: 'time.windows.com', note: '微软时间服务' }
+];
+var upsDraft = [], upsDirty = false, upsSrvKey = '';
+
+function escHtml(v){
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+function upNote(h){
+  var k = String(h || '').toLowerCase();
+  for (var i = 0; i < UPS_PRESET.length; i++){
+    if (UPS_PRESET[i].h.toLowerCase() === k) return UPS_PRESET[i].note;
+  }
+  return '自定义';
+}
+
+function upHas(h){
+  var k = String(h || '').toLowerCase();
+  for (var i = 0; i < upsDraft.length; i++){
+    if (String(upsDraft[i]).toLowerCase() === k) return true;
+  }
+  return false;
+}
+
+function renderUps(){
+  var box = $('upList');
+  if (!box) return;
+  var html = '';
+  for (var i = 0; i < upsDraft.length; i++){
+    var h = upsDraft[i];
+    var ord = i === 0 ? '主用' : '备选 ' + i;
+    html += '<div class="upr' + (i === 0 ? '' : ' alt') + '">' +
+      '<span class="ord">' + ord + '</span>' +
+      '<span class="ad">' + escHtml(h) + '<i>' + escHtml(upNote(h)) + '</i></span>' +
+      '<button class="mv" type="button" data-mv="-1" data-i="' + i + '"' + (i === 0 ? ' disabled' : '') + ' title="上移">▲</button>' +
+      '<button class="mv" type="button" data-mv="1" data-i="' + i + '"' + (i === upsDraft.length - 1 ? ' disabled' : '') + ' title="下移">▼</button>' +
+      '<button class="rm danger" type="button" data-rm="' + i + '">移除</button></div>';
+  }
+  box.innerHTML = html;
+  var opts = '';
+  for (var j = 0; j < UPS_PRESET.length; j++){
+    var p = UPS_PRESET[j];
+    if (upHas(p.h)) continue;
+    opts += '<button class="upopt" type="button" data-add="' + escHtml(p.h) + '">' +
+      '<b>+</b>' + escHtml(p.h) + '<i>' + escHtml(p.note) + '</i></button>';
+  }
+  $('upOpts').innerHTML = opts;
+}
+
+
 function render(){
   var s = st || {};
   var on = s.server === '1' || s.server === 1;
@@ -308,7 +393,10 @@ function render(){
   var ups = upList(s.upstream);
   $('swServer').checked = on;
   $('selIface').value = s.interface === 'all' ? 'all' : 'lan';
-  $('inUp').value = ups.join(', ');
+  if (!upsDirty) {
+    var uk = ups.join(',');
+    if (uk !== upsSrvKey) { upsSrvKey = uk; upsDraft = ups.slice(); renderUps(); }
+  }
   $('selTz').value = s.timezone || 'CST-8';
   if (s.interval && +s.interval > 0) { $('selIv').value = String(s.interval); }
   var rt = $('runTxt');
@@ -438,13 +526,52 @@ $('selIface').addEventListener('change', function(){
 });
 
 function saveUp(){
-  var v = ($('inUp').value || '').replace(/\s+/g,' ').split(/[,，\s]+/).filter(Boolean).join(',');
-  if (!v) { toast('请填写上游时间源', true); return; }
+  if (!upsDraft.length) { toast('至少启用一个上游', true); return; }
+  var v = upsDraft.join(',');
   api('set', 'up=' + encodeURIComponent(v)).then(function(r){
     toast(r.ok ? '上游时间源已保存' : (r.msg || '保存失败'), !r.ok);
+    if (r.ok) { upsDirty = false; upsSrvKey = ''; }
     return load();
   }).catch(function(){ toast('保存失败', true); });
 }
+
+function addUp(){
+  var el = $('inUpAdd');
+  var v = (el.value || '').trim();
+  if (!v) return;
+  if (!/^[A-Za-z0-9._:-]+$/.test(v)) { toast('地址格式不合法', true); return; }
+  if (upHas(v)) { toast('该上游已在列表中', true); return; }
+  upsDraft.push(v);
+  el.value = '';
+  upsDirty = true;
+  renderUps();
+}
+
+$('inUpAdd').addEventListener('keydown', function(ev){
+  if (ev.key === 'Enter') { ev.preventDefault(); addUp(); }
+});
+$('upList').addEventListener('click', function(ev){
+  var b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+  if (!b || b.disabled) return;
+  if (b.hasAttribute('data-rm')) {
+    upsDraft.splice(Number(b.getAttribute('data-rm')), 1);
+    upsDirty = true; renderUps();
+    return;
+  }
+  var mv = Number(b.getAttribute('data-mv'));
+  var i = Number(b.getAttribute('data-i'));
+  if (!mv || isNaN(i)) return;
+  var j = i + mv;
+  if (j < 0 || j >= upsDraft.length) return;
+  var t = upsDraft[i]; upsDraft[i] = upsDraft[j]; upsDraft[j] = t;
+  upsDirty = true; renderUps();
+});
+$('upOpts').addEventListener('click', function(ev){
+  var b = ev.target && ev.target.closest ? ev.target.closest('[data-add]') : null;
+  if (!b) return;
+  var h = b.getAttribute('data-add');
+  if (h && !upHas(h)) { upsDraft.push(h); upsDirty = true; renderUps(); }
+});
 
 function saveTz(){
   var v = $('selTz').value;

@@ -413,11 +413,7 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
 
   <div class="morewrap" id="moreWrap" style="display:none"><span class="muted small" id="moreTip">继续上滑加载更早的</span></div>
 
-  <p class="foot">
-    数据经路由器转发的新闻电报，本地按天存 CSV、只留 7 天。
-    首屏只取最近 30 条，上滑到底自动加载更早的一段；下拉刷新只重读板上缓存，不触发上游取数。
-    点股票标签加入自选，再点一次移除（行情页可见）。
-  </p>
+  <p class="foot">Copyright © 2026 <a href="https://www.isunding.com/" target="_blank" rel="noopener">Jimmy Xie</a>. All Rights Reserved.</p>
 </div>
 
 <!-- 按钮必须写在脚本之前：脚本在解析时立即取 #toTop，写在后面会取到 null -->
@@ -441,6 +437,7 @@ var MR = (function () {
   var PAGES = [
     { href: "/", title: "首页", icon: "🏠" },
     { href: "/weather.html", title: "天气", icon: "🌤" },
+    { href: "/dht.html", title: "温湿度", icon: "🌡" },
     { href: "/quake.html", title: "地震", icon: "🌋" },
     { href: "/news.html", title: "新闻", icon: "📰" },
     { href: "/market.html", title: "行情", icon: "💹" },

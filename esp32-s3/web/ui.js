@@ -10,6 +10,7 @@ var MR = (function () {
   var PAGES = [
     { href: "/", title: "首页", icon: "🏠" },
     { href: "/weather.html", title: "天气", icon: "🌤" },
+    { href: "/dht.html", title: "温湿度", icon: "🌡" },
     { href: "/quake.html", title: "地震", icon: "🌋" },
     { href: "/news.html", title: "新闻", icon: "📰" },
     { href: "/market.html", title: "行情", icon: "💹" },

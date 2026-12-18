@@ -405,6 +405,40 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
     border:1px solid rgba(255,106,0,.35)}
   .todaycard .ex .soon{color:var(--fg2)}
 
+  /* 首页室内温湿度卡片：与下方天气实况同一套卡面，标题居中，三格读数 */
+  .dhtnow{display:block;color:inherit;text-decoration:none;
+    background:linear-gradient(150deg,var(--bg2),var(--bg3));
+    border:1px solid var(--line);border-radius:var(--radius);
+    padding:14px 18px;margin-bottom:14px;transition:.15s}
+  .dhtnow:hover{border-color:var(--acc)}
+  .dhtnow .dhd{display:flex;align-items:center;justify-content:center;gap:8px}
+  .dhtnow .dhd b{font-size:13px;font-weight:600;color:var(--fg2);letter-spacing:.5px}
+  .dhtnow .dhd .ts{font-size:12px;color:var(--fg2)}
+  .dhtnow .dhd .ts::before{content:"·";margin-right:8px;color:var(--fg2)}
+  .dhtnow .dgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  .dhtnow .dg{background:var(--bg);border:1px solid var(--line);border-radius:10px;
+    padding:9px 6px;text-align:center}
+  .dhtnow .dg .v{font:600 23px/1.1 ui-monospace,Menlo,Consolas,monospace;
+    letter-spacing:-.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .dhtnow .dg .v i{font-style:normal;font-size:10.5px;color:var(--fg2);
+    margin-left:2px;letter-spacing:0;vertical-align:.6em}
+  .dhtnow .dg .k{font-size:10.5px;color:var(--fg2);margin-top:4px}
+  /* 通道底色与温湿度页大数字一致；舒适度分档类排在其后，同特异性靠后覆盖 */
+  .dhtnow .dg.t .v{color:#ff9540}
+  .dhtnow .dg.h .v{color:#58a6ff}
+  .dhtnow .dg.p .v{color:#a371f7}
+  .dhtnow .dg .v.ok{color:var(--ok)}
+  .dhtnow .dg .v.warm{color:var(--warm)}
+  .dhtnow .dg .v.err{color:var(--err)}
+  .dhtnow .dg .v.cold{color:var(--cold)}
+  .dhtnow .dmore{display:block;text-align:center;font-size:11.5px;color:var(--fg2);
+    border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
+  .dhtnow:hover .dmore{color:var(--acc)}
+  @media (max-width:520px){
+    .dhtnow{padding:13px 12px}
+    .dhtnow .dg .v{font-size:19px}
+  }
+
   /* 首页天气实况卡片 */
   .wxnow{display:block;color:inherit;text-decoration:none;
     background:linear-gradient(150deg,var(--bg2),var(--bg3));
@@ -481,6 +515,8 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
     <div class="ex" id="tdExtra"></div>
   </a>
 
+  <a class="dhtnow" href="/dht.html" id="dhtnow" style="display:none"></a>
+
   <a class="wxnow" href="/weather.html" id="wxnow" style="display:none"></a>
 
   <div class="grid" id="tiles"></div>
@@ -495,11 +531,7 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
     <div class="apibar" id="apibar"></div>
   </section>
 
-  <p class="foot">
-    设备 <code id="fIp">—</code> · 运行 <code id="fUp">—</code> · 空闲内存 <code id="fMem">—</code><br>
-    数据来自路由器 <code>/cgi-bin/*</code>，视频由浏览器直连 <code>:5140</code> ·
-    <a href="/ota.html">系统升级</a>
-  </p>
+  <p class="foot">Copyright © 2026 <a href="https://www.isunding.com/" target="_blank" rel="noopener">Jimmy Xie</a>. All Rights Reserved.</p>
 </div>
 
 <script>
@@ -515,6 +547,7 @@ var MR = (function () {
   var PAGES = [
     { href: "/", title: "首页", icon: "🏠" },
     { href: "/weather.html", title: "天气", icon: "🌤" },
+    { href: "/dht.html", title: "温湿度", icon: "🌡" },
     { href: "/quake.html", title: "地震", icon: "🌋" },
     { href: "/news.html", title: "新闻", icon: "📰" },
     { href: "/market.html", title: "行情", icon: "💹" },
@@ -845,6 +878,7 @@ MR.mountTop("ESP32 终端服务器");
 
 var ICONS = {
   weather: "🌤",
+  dht: "🌡",
   quake: "🌋",
   news: "📰",
   market: "💹",
@@ -856,13 +890,15 @@ var ICONS = {
 
 /* 顺序按「功能相近、左右成对」排：网格是 2 列（760px 容器、minmax 240px），
    所以数组里每两个相邻项就是视觉上的一行：
-     天气 · 地震   —— 地理 / 灾害类实时信息
-     新闻 · 行情   —— 财经资讯，都是一条条往下滚的列表
-     IPTV · 电台   —— 音视频娱乐，都是浏览器直连取流
-     本机 · NTP    —— 设备与网络 / 时间（NTP 页里也有农历节气）
+     天气 · 温湿度 —— 环境读数（前者来自路由器，后者来自板载 AHT20 + BMP280）
+     地震 · 新闻   —— 灾害播报与资讯，都是一条条往下滚的列表
+     行情 · IPTV   —— 财经与影音
+     电台 · 本机   —— 音频播放与设备自身状态
+     NTP           —— 时间（农历节气也在这一页），项数为奇数，单列落一行
    手机单列时按同一顺序纵向排列，相邻的仍然是同一类。 */
 var TILES = [
   { key: "weather", href: "/weather.html", title: "天气", sub: "实况 · 24 小时 · 7 天 · 空气" },
+  { key: "dht", href: "/dht.html", title: "室内温湿度", sub: "AHT20 + BMP280 · 24 小时 / 7 天曲线" },
   { key: "quake", href: "/quake.html", title: "地震", sub: "近 7 天 · 国内 / 全球 · 震级" },
   { key: "news", href: "/news.html", title: "新闻", sub: "电报 · 重要度 · 主题 · 加自选" },
   { key: "market", href: "/market.html", title: "行情", sub: "指数 · 汇率 · 自选股" },
@@ -935,6 +971,57 @@ function renderApis() {
   }).join("");
 }
 
+/* ---------- 室内温湿度卡片 ----------
+   只取最近一组（/api/dht?range=last 回 1 行）：板载传感器按周期采样，
+   这一组就是当前读数；要曲线才进温湿度页，首页不为一张卡拉明细。 */
+var DT_OK = [18, 26], DH_OK = [40, 60];
+
+/* 分档与温湿度页一致：区间内绿，离边界 2 个单位内黄，更远为红（偏低用蓝） */
+function dtCls(t) {
+  if (t == null || isNaN(t)) return "";
+  if (t < DT_OK[0]) return "cold";
+  if (t <= DT_OK[1]) return "ok";
+  if (t <= DT_OK[1] + 2) return "warm";
+  return "err";
+}
+
+function dhCls(h) {
+  if (h == null || isNaN(h)) return "";
+  if (h < DH_OK[0]) return "warm";
+  if (h <= DH_OK[1]) return "ok";
+  return "warm";
+}
+
+function fix1(v) {
+  return (v == null || isNaN(v)) ? "—" : (Math.round(v * 10) / 10).toFixed(1);
+}
+
+function renderDhtNow(d) {
+  if (!d || !d.ok) return;
+  var rows = d.rows || [];
+  if (!rows.length) return;                 // 一条都没有就整卡收起
+  /* 行格式：unix 秒,"本地时间",温度,湿度[,气压]；时间字段里没有逗号 */
+  var f = String(rows[rows.length - 1]).replace(/"/g, "").split(",");
+  var t = Number(f[2]), h = Number(f[3]);
+  var pv = f.length > 4 ? Number(f[4]) : NaN;
+  if (isNaN(t) || isNaN(h)) return;
+  var at = f[1] || "";
+  var ts = at.length >= 16 ? at.slice(5, 16) : at;     // 12-14 19:55
+
+  var el = MR.$("dhtnow");
+  el.innerHTML =
+    '<div class="dhd"><b>室内温湿度</b><span class="ts">最近一组 · ' + MR.esc(ts) + '</span></div>' +
+    '<div class="dgrid">' +
+      '<div class="dg t"><div class="v ' + dtCls(t) + '">' + fix1(t) + '<i>°C</i></div>' +
+        '<div class="k">温度</div></div>' +
+      '<div class="dg h"><div class="v ' + dhCls(h) + '">' + fix1(h) + '<i>%</i></div>' +
+        '<div class="k">湿度</div></div>' +
+      '<div class="dg p"><div class="v">' + (isNaN(pv) ? "—" : fix1(pv)) + '<i>hPa</i></div>' +
+        '<div class="k">气压</div></div>' +
+    "</div>" +
+    '<span class="dmore">查看 24 小时 / 7 天曲线 ›</span>';
+  el.style.display = "block";
+}
 /* ---------- 天气实况卡片 ---------- */
 function aqiColor(a) {
   if (a <= 50) return "#3fb950";
@@ -1155,13 +1242,12 @@ function renderHomeAlm(d) {
   MR.$("tdJi").textContent = almList(d.alm.ji);
 }
 
-/* 取数刻意串行：板子是单线程 HTTP 服务，并发连接会被挤掉。
-   顺序 = health（首屏必需）→ weather → status → services。
-   每个接口在板子上都带 TTL 缓存，短时间内重复刷新不会再去问路由器。 */
 /* 取数刻意串行，而且尽量少：板子是单线程 HTTP 服务，lwIP 只有约 10 个
    TCP PCB，手机浏览器还要预连 6~8 条，每多一条请求都在逼近死线。
-   现在首屏只有两条请求：/api/home（健康 + 服务状态 + 今日历法）
-   和 /api/weather（29KB 的天气聚合）。原来这里是 4 条。 */
+   首屏四条，按页面从上到下排：/api/home（健康 + 服务状态 + 今日历法）、
+   /api/dht?range=last（温湿度最近 1 行）、/api/weather（29KB 的天气聚合）、
+   /api/almanac（宜忌，按天缓存）。
+   每个接口在板子上都带 TTL 缓存，短时间内重复刷新不会再去问路由器。 */
 MR.api("/api/home").then(function (h) {
   if (!h || !h.ok) {
     MR.$("pDot").className = "dot err";
@@ -1173,9 +1259,10 @@ MR.api("/api/home").then(function (h) {
   MR.$("devSub").textContent = "路由器 " + (h.router ? h.router.host : "") + " · 本机 " + h.ip;
   MR.$("pDot").className = "dot " + (h.router_ok ? "on" : "err");
   MR.$("pText").textContent = h.router_ok ? "运行正常 · 已运行 " + MR.fmtDur(h.up) : "路由器不可达";
-  MR.$("fIp").textContent = h.ip;
-  MR.$("fUp").textContent = MR.fmtDur(h.up);
-  MR.$("fMem").textContent = MR.fmtBytes(h.mem_free);
+  var fi = MR.$("fIp"), fu = MR.$("fUp"), fm = MR.$("fMem");
+  if (fi) fi.textContent = h.ip;
+  if (fu) fu.textContent = MR.fmtDur(h.up);
+  if (fm) fm.textContent = MR.fmtBytes(h.mem_free);
   /* 顶栏那颗小灯也顺手更新（不再单独发 /api/health） */
   var dot = MR.$("hDot"), tip = MR.$("hIp");
   if (dot) dot.className = "dot " + (h.router_ok ? "on" : "err");
@@ -1188,6 +1275,9 @@ MR.api("/api/home").then(function (h) {
   renderSvc();
   renderApis();
   renderHomeCal(h.cal);
+  return MR.api("/api/dht?range=last").catch(function () { return null; });
+}).then(function (d) {
+  renderDhtNow(d);
   return MR.api("/api/weather").catch(function () { return null; });
 }).then(function (wx) {
   if (wx && wx.ok) {

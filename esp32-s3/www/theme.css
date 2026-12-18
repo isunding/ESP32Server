@@ -1,17 +1,36 @@
 /* ESP32 终端服务器 · 设计系统
  * 视觉语言照搬原路由器页面：深色底 + 分层卡片 + 细描边 + 等宽数字
+ *
+ * 默认强调色保持原来的橙（#ff6a00 / #3b82f6），不做改动。
+ * 皮肤是在它之上的附加选项：--sk/--sk2 是浅色底用的，--skL/--sk2L 是深色底用的，
+ * --acc/--acc2 按当前明暗自动取档；未设置 data-skin 时两档都是原来的橙色。
  */
 :root{
+  color-scheme:dark;
   --bg:#0f1216; --bg2:#161b22; --bg3:#1c232c; --line:#283141;
-  --fg:#e6edf3; --fg2:#8b98a9; --acc:#ff6a00; --acc2:#3b82f6;
+  --fg:#e6edf3; --fg2:#8b98a9;
+  --sk:#ff6a00; --sk2:#3b82f6;
+  --skL:#ff6a00; --sk2L:#3b82f6;
+  --acc:var(--skL); --acc2:var(--sk2L);
   --ok:#3fb950; --err:#f85149; --warm:#ffb454; --cold:#58a6ff;
   --radius:16px;
 }
+/* 亮色有两处来源：跟随系统（media），或被顶栏按钮手动锁定为 light。
+   两处配色相同，改配色时一起改。手动锁定 dark 时 media 段被 :not 排除，
+   回落到上面的 :root 深色值。 */
 @media (prefers-color-scheme:light){
-  :root{
+  :root:not([data-theme="dark"]){
+    color-scheme:light;
     --bg:#f2f5f9; --bg2:#ffffff; --bg3:#e9eef4; --line:#d8dee4;
     --fg:#1f2328; --fg2:#59636e;
+    --acc:var(--sk); --acc2:var(--sk2);
   }
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f2f5f9; --bg2:#ffffff; --bg3:#e9eef4; --line:#d8dee4;
+  --fg:#1f2328; --fg2:#59636e;
+  --acc:var(--sk); --acc2:var(--sk2);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0;min-height:100%}
@@ -22,7 +41,12 @@ body{
   font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
 }
 @media (prefers-color-scheme:light){
-  body{background:radial-gradient(1200px 600px at 50% -10%, #ffffff 0%, var(--bg) 55%);}
+  :root:not([data-theme="dark"]) body{
+    background:radial-gradient(1200px 600px at 50% -10%, #ffffff 0%, var(--bg) 55%);
+  }
+}
+:root[data-theme="light"] body{
+  background:radial-gradient(1200px 600px at 50% -10%, #ffffff 0%, var(--bg) 55%);
 }
 a{color:var(--acc);text-decoration:none}
 
@@ -44,6 +68,24 @@ a{color:var(--acc);text-decoration:none}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--fg2);flex:0 0 auto}
 .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
 .dot.err{background:var(--err)}
+/* 心跳：每 15 秒刷一次 /api/health，点跟着呼吸一下，表示还在轮询 */
+.dot.beat{animation:beat 2s ease-in-out infinite}
+@keyframes beat{0%,100%{opacity:1}50%{opacity:.3}}
+@media (prefers-reduced-motion: reduce){.dot.beat{animation:none}}
+
+/* 板载指示灯心跳开关：波形图标，开时着色呼吸，关时灰暗 */
+.hbtn{
+  width:22px;height:22px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+  padding:0;margin-left:2px;border:0;border-radius:6px;background:none;
+  color:var(--fg2);opacity:.5;cursor:pointer;transition:color .2s,opacity .2s,background .2s;
+  -webkit-tap-highlight-color:transparent;
+}
+.hbtn:hover{opacity:1;background:var(--bg2)}
+.hbtn:focus-visible{outline:1px solid var(--acc);outline-offset:1px}
+.hbtn svg{display:block}
+.hbtn.on{color:var(--ok);opacity:1;filter:drop-shadow(0 0 3px var(--ok))}
+.hbtn.on svg{animation:beat 2s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.hbtn.on svg{animation:none}}
 
 /* ---------- 页签 ---------- */
 .nav{
@@ -57,6 +99,8 @@ a{color:var(--acc);text-decoration:none}
 }
 .nav a.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .nav a:hover{color:var(--fg)}
+/* 标题前的图标：与路由控制台首页同一套，<i> 只作容器（页签上不加图标） */
+.top h1 .hi{font-style:normal;font-size:15px;margin-right:6px}
 
 /* ---------- 容器 ---------- */
 .wrap{max-width:760px;margin:0 auto;padding:16px 14px 40px}
@@ -80,6 +124,15 @@ a{color:var(--acc);text-decoration:none}
 .card>h2.hd{display:flex;align-items:center;gap:8px}
 .card>h2.hd .sp{flex:1}
 
+/* ---------- 页内工具条（更新时间 + 刷新按钮） ---------- */
+/* 原先只写在 weather.html 的内联样式里，行情页用了同一个 class
+   却拿不到样式，按钮就跑到左边去了。 */
+.pgtop{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.pgtop .upd{margin-left:auto;font-size:11.5px;color:var(--fg2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pgtop .btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px}
+.pgtop .btn .ic{display:inline-block;font-size:14px;line-height:1}
+
 /* ---------- 门户 ---------- */
 .hero{text-align:center;margin:10px 0 26px}
 .hero h1{margin:0 0 6px;font-size:24px;font-weight:600;letter-spacing:.5px}
@@ -101,9 +154,8 @@ a{color:var(--acc);text-decoration:none}
 .tile .ico{
   width:46px;height:46px;flex:0 0 46px;border-radius:12px;display:flex;
   align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--line);
+  font-size:22px;line-height:1;
 }
-.tile .ico svg{width:22px;height:22px;stroke:var(--acc);fill:none;stroke-width:1.7;
-  stroke-linecap:round;stroke-linejoin:round}
 .tile b{display:block;font-size:15.5px;font-weight:600;margin-bottom:2px}
 .tile span{display:block;color:var(--fg2);font-size:12.5px;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
@@ -142,13 +194,15 @@ a{color:var(--acc);text-decoration:none}
   flex:0 0 64px;
 }
 .aq .tile-aqi b{font-size:24px;letter-spacing:-.5px}
-.aq .tile-aqi small{font-size:10px;font-weight:500;opacity:.92;margin-top:3px;letter-spacing:1px}
+.aq .tile-aqi small{font-size:10px;font-weight:500;opacity:.9;margin-top:3px;letter-spacing:1px}
 .aq .info{flex:1;min-width:0}
 .aq .cat{font-size:15px;font-weight:600;margin-bottom:3px}
 .aq .adv{font-size:12px;color:var(--fg2);line-height:1.55}
-.poll{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:7px;margin-top:12px}
-.poll .p{background:var(--bg3);border-radius:9px;padding:8px 6px;text-align:center}
-.poll .p .n{font-size:10.5px;color:var(--fg2)}
+.aq-sub{font-size:11px;color:var(--fg2);margin:11px 0 6px}
+.poll{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:7px;margin-top:12px}
+.poll .p{background:var(--bg3);border-radius:9px;padding:8px 9px;text-align:center;
+  border-left:3px solid transparent}
+.poll .p .n{font-size:10.5px;color:var(--fg2);letter-spacing:.3px}
 .poll .p .v{font-size:14.5px;font-weight:600;margin:2px 0 1px}
 .poll .p .u{font-size:9.5px;color:var(--fg2)}
 
@@ -164,11 +218,14 @@ a{color:var(--acc);text-decoration:none}
 .warn-item .bd{font-size:12.5px;line-height:1.6;color:var(--fg)}
 .warn-item .mt{font-size:11px;color:var(--fg2);margin-top:6px}
 
-.hours{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+.hours{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
 .hour{flex:0 0 auto;width:58px;text-align:center;background:var(--bg3);
   border-radius:11px;padding:9px 4px}
 .hour .h{font-size:11.5px;color:var(--fg2)}
-.hour .t{font-size:14px;font-weight:600;margin-top:4px}
+.hour .i{font-size:20px;margin:5px 0}
+.hour .t{font-size:13.5px;font-weight:600}
+.hour .p{font-size:10.5px;color:var(--cold);line-height:13px;min-height:26px}
+.hour .p b{display:block;font-weight:600;color:#58a6ff;height:13px}
 .hour .s{font-size:10.5px;color:var(--fg2);margin-top:2px;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 
@@ -242,6 +299,8 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .foot{color:var(--fg2);font-size:12px;text-align:center;margin:18px 0 0;line-height:1.9}
 .foot code{background:var(--bg3);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:11.5px}
+.foot a{color:var(--fg2);text-decoration:none;border-bottom:1px dashed var(--line)}
+.foot a:hover{color:var(--acc);border-bottom-color:var(--acc)}
 
 @media (max-width:520px){
   .wrap{padding:12px 12px 32px}
@@ -250,4 +309,57 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
   .now .temp{font-size:58px}
   .meters{grid-template-columns:1fr 1fr;gap:10px}
   .grid{grid-template-columns:1fr}
+}
+
+/* ---------- 信息流模块（新闻；视觉与首页 .tile 一致） ---------- */
+.feed{display:grid;gap:12px}
+.feed>.empty{grid-column:1/-1}
+.frow{min-width:0}
+.frow .fh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:4px;
+  margin-bottom:6px;font-size:12.5px;color:var(--fg);
+  font-variant-numeric:tabular-nums}
+.frow .fh .ft{font-weight:600}
+.frow .fh .ftag,.frow .fh .fbtn{flex:0 0 auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.chips button{font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer;
+  border:1px solid var(--line);background:var(--bg3);color:var(--fg2);font-family:inherit}
+.chips button.on{border-color:var(--acc);color:var(--acc);background:rgba(255,106,0,.12)}
+.chips .lbl{font-size:11.5px;color:var(--fg2);align-self:center;margin-right:2px}
+.empty{padding:20px 0;text-align:center}
+.fitem{min-width:0;background:linear-gradient(160deg,var(--bg2),var(--bg3));
+  border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.fitem .fb{font-size:13.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.fitem .fb b{font-weight:600;color:var(--fg)}
+.flv{font-size:10.5px;border-radius:5px;padding:1px 6px;flex:0 0 auto}
+.flv.A{background:rgba(230,60,60,.16);color:#e23c3c}
+.flv.B{background:rgba(240,160,40,.16);color:#d98a1a}
+.flv.C{background:var(--bg3);color:var(--fg2)}
+.ftag{font-size:11px;color:var(--fg2);border:1px solid var(--line);
+  border-radius:999px;padding:1px 7px}
+.fbtn{font-size:11px;border:1px solid var(--line);border-radius:999px;
+  padding:1px 7px;cursor:pointer;background:var(--bg2);color:var(--fg2);font-family:inherit}
+.fbtn.added{border-color:var(--ok);color:var(--ok)}
+
+/* ---------- 主题皮肤 ----------
+ * 每套只改强调色的四个值，底色、描边与语义色不动。
+ * 顶栏「衣服」按钮循环切换，选择存在 localStorage 与板上 config 的 ui.skin。
+ * orange 就是原来那套配色（:root 默认值），这里显式写一份，方便从别的皮肤切回来。
+ */
+:root[data-skin="orange"]{
+  --sk:#ff6a00; --sk2:#3b82f6; --skL:#ff6a00; --sk2L:#3b82f6;
+}
+:root[data-skin="blue"]{
+  --sk:#2563eb; --sk2:#1d4ed8; --skL:#60a5fa; --sk2L:#3b82f6;
+}
+:root[data-skin="green"]{
+  --sk:#15803d; --sk2:#0d9488; --skL:#4ade80; --sk2L:#2dd4bf;
+}
+:root[data-skin="rose"]{
+  --sk:#be123c; --sk2:#be185d; --skL:#fb7185; --sk2L:#f472b6;
+}
+:root[data-skin="violet"]{
+  --sk:#6d28d9; --sk2:#9333ea; --skL:#a78bfa; --sk2L:#c084fc;
+}
+:root[data-skin="teal"]{
+  --sk:#0e7490; --sk2:#0369a1; --skL:#22d3ee; --sk2L:#38bdf8;
 }

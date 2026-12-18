@@ -1,0 +1,1324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>温湿度 · ESP32 终端服务器</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css?v=20261212b">
+<style>
+  /* 即时读数：两个大数字并排，下方一行说明采样口径 */
+  .now2{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
+    margin:2px 0 12px}
+  .nb{background:var(--bg3);border:1px solid var(--line);border-radius:12px;
+    padding:14px 10px;text-align:center}
+  .nb .v{font:600 38px/1.1 ui-monospace,Menlo,Consolas,monospace;
+    letter-spacing:-1px;font-variant-numeric:tabular-nums}
+  .nb.t .v{color:#ff9540}
+  .nb.h .v{color:#58a6ff}
+  .nb.p .v{color:#a371f7}
+  .nb .v.none,.nb .none{color:var(--fg2);font-size:26px;letter-spacing:0}
+  .nb .u{font-size:.4em;color:var(--fg2);font-style:normal;margin-left:2px;
+    vertical-align:.8em;letter-spacing:0}
+  .nb .k{font-size:11.5px;color:var(--fg2);margin-top:6px}
+  /* 状态行：左边一个点表示传感器状态，右边是采样口径 */
+  .hline{display:flex;align-items:center;gap:7px;font-size:11.5px;
+    color:var(--fg2);margin:0;line-height:1.6}
+  .hline .sp{flex:1}
+  .hline .dot{width:8px;height:8px}
+  .hline .bad{color:var(--err)}
+  /* 历史月份下拉：与 chips 同高，宽度按最长项收窄 */
+  .monthsel{font-size:12px;padding:4px 8px;border-radius:999px;
+    border:1px solid var(--line);background:var(--bg3);color:var(--fg2);
+    font-family:inherit;max-width:140px;cursor:pointer}
+  .monthsel:focus{outline:none;border-color:var(--acc)}
+  .monthsel.on{border-color:var(--acc);color:var(--acc);background:rgba(255,106,0,.12)}
+  /* 图表：viewBox 定宽，宽度交给容器自适应（与天气页同一套几何） */
+  .chart{position:relative}
+  .chart svg{display:block;width:100%;height:auto}
+  .chart .sub{margin:14px 0 4px;font-size:11.5px;color:var(--fg2)}
+  .chart .sub:first-child{margin-top:0}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;
+    color:var(--fg2);margin-top:6px}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;
+    margin-right:4px;vertical-align:middle}
+  .tip{font-size:11.5px;color:var(--fg2);margin-top:4px;min-height:16px;
+    font-variant-numeric:tabular-nums}
+  /* 区间统计：温度与湿度各一条横向轨道。淡绿底是适宜区间，实心段是本次
+     区间的 min~max，▼ 指向平均值，两端标实际极值 */
+  .stat{display:block}
+  .rbar{background:var(--bg3);border:1px solid var(--line);border-radius:12px;
+    padding:9px 12px 18px}
+  .rbar + .rbar{margin-top:10px}
+  .rbar .bk{display:flex;align-items:baseline;justify-content:space-between;
+    gap:8px}
+  .rbar .bl{font-size:11.5px;color:var(--fg2)}
+  .rbar .bv{font-size:12px;font-weight:600}
+  .rbar .track{position:relative;height:20px;border-radius:6px;margin-top:34px;
+    background:var(--bg2);border:1px solid var(--line)}
+  .rbar .zone{position:absolute;top:0;bottom:0;background:rgba(63,185,80,.14)}
+  /* 适宜区间的左右边界：取值范围常把淡绿底盖住，用两条竖线标位置 */
+  .rbar .zb{position:absolute;top:-3px;bottom:-3px;width:1px;
+    background:var(--ok);opacity:.55}
+  .rbar .span{position:absolute;top:5px;bottom:5px;border-radius:3px;
+    background:var(--fg2)}
+  /* 范围段用各自的识别色：温度橙、湿度蓝。适宜与否由平均值文字与背景绿区表达 */
+  .rbar .span.t{background:#ff9540}
+  .rbar .span.h{background:#58a6ff}
+  .rbar .span.p{background:#a371f7}
+  /* 向下三角：尖朝轨道内，指的就是平均值 */
+  .rbar .mk{position:absolute;top:-12px;width:0;height:0;transform:translateX(-50%);
+    border-left:5px solid transparent;border-right:5px solid transparent;
+    border-top:7px solid var(--fg2)}
+  .rbar .mk.t{border-top-color:#ff9540}
+  .rbar .mk.h{border-top-color:#58a6ff}
+  .rbar .mk.p{border-top-color:#a371f7}
+  /* 平均值的数值标签：浮在 ▼ 正上方，气泡底边刚好压在三角顶尖，一眼看出
+     指的是哪一段。左右靠边时收进轨道内，不出卡片 */
+  .rbar .av{position:absolute;top:-32px;transform:translateX(-50%);
+    font-size:11px;line-height:1;padding:3px 7px;border-radius:999px;
+    background:var(--bg2);border:1px solid var(--line);white-space:nowrap;
+    font-variant-numeric:tabular-nums;color:var(--fg)}
+  .rbar .av .u{font-style:normal;color:var(--fg2);margin-left:1px}
+  .rbar .av.ok{color:var(--ok)}
+  .rbar .av.warm{color:var(--warm)}
+  .rbar .av.err{color:var(--err)}
+  .rbar .av.cold{color:var(--cold)}
+  /* 最低 / 最高：数值写在白色轨道内、贴着范围块两端；记录时间落在轨道下方的
+     灰色区域。两处共用同一个 left 与 --tx，纵向各自对齐 */
+  .rbar .lb{position:absolute;top:50%;transform:translate(var(--tx,0%),-50%);
+    white-space:nowrap;font-size:11px;line-height:1.2;font-weight:600;
+    background:var(--bg2);border-radius:3px;padding:0 3px;
+    font-variant-numeric:tabular-nums}
+  .rbar .lb .u{font-style:normal;color:var(--fg2);font-weight:400;margin-left:1px}
+  .rbar .lb.ok{color:var(--ok)}
+  .rbar .lb.warm{color:var(--warm)}
+  .rbar .lb.err{color:var(--err)}
+  .rbar .lb.cold{color:var(--cold)}
+  .rbar .lt{position:absolute;top:calc(100% + 3px);
+    transform:translate(var(--tx,0%));white-space:nowrap;font-size:9.5px;
+    line-height:1;color:var(--fg2);opacity:.85;letter-spacing:.2px;
+    font-variant-numeric:tabular-nums}
+  /* 整点表按天分组：组头一行写日期与当天的温湿度区间，点它展开该天的整点。
+     颜色沿用曲线的温度橙 / 湿度蓝，一眼看出哪一段是温度 */
+  .tbl .dgrp + .dgrp{margin-top:2px}
+  .tbl .dhd{display:flex;align-items:center;gap:8px;cursor:pointer;
+    user-select:none;-webkit-user-select:none;padding:7px 0;
+    border-bottom:1px solid var(--line)}
+  .tbl .dhd .dd{font-weight:600;min-width:42px;color:var(--fg)}
+  .tbl .dhd .drs{display:flex;flex-wrap:wrap;flex:1;gap:1px 12px;
+    font-size:11px;color:var(--fg2);font-variant-numeric:tabular-nums}
+  .tbl .dhd .drs span{white-space:nowrap}
+  .tbl .dhd .drs i{display:inline-block;width:6px;height:6px;border-radius:2px;
+    margin-right:4px;vertical-align:1px}
+  .tbl .dhd .drs .rt i{background:#ff9540}
+  .tbl .dhd .drs .rh i{background:#58a6ff}
+  .tbl .dhd .drs .rp i{background:#a371f7}
+  .tbl .dhd .dc{font-size:12px;color:var(--fg2);padding-left:4px;line-height:1}
+  .tbl .dhd[aria-expanded="true"] .dc{color:var(--acc)}
+  .tbl .dbody{padding-left:4px}
+  .tbl .dbody .tr{border-bottom:0}
+  .tbl .dgrp:last-child .dhd{border-bottom:0}
+  /* 明细表：时间左对齐，数值右对齐，等宽数字 */
+  .tbl{font-size:12.5px;font-variant-numeric:tabular-nums}
+  .tbl .tr{display:grid;grid-template-columns:1fr 92px 92px 100px;gap:8px;
+    padding:7px 0;border-bottom:1px solid var(--line)}
+  .tbl .tr:last-child{border-bottom:0}
+  .tbl .tr.hd{color:var(--fg2);font-size:11px;padding-top:0}
+  .tbl .tm{color:var(--fg2)}
+  .tbl .num{text-align:right}
+  .tbl .num.t{color:#ff9540}
+  .tbl .num.h{color:#58a6ff}
+  .tbl .num.p{color:#a371f7}
+  .tbl .num em{display:block;font-style:normal;font-size:10px;color:var(--fg2);
+    letter-spacing:.2px}
+  /* 适宜范围着色：温度 18–26 °C、湿度 40–60 % 为绿，越界转黄或红。
+     放在 .nb.t .v / .stat .v.t 之后，同特异性靠后覆盖橙与蓝。 */
+  .nb .v.ok,.rbar .bv.ok,.tbl .num.ok{color:var(--ok)}
+  .nb .v.warm,.rbar .bv.warm,.tbl .num.warm{color:var(--warm)}
+  .nb .v.err,.rbar .bv.err,.tbl .num.err{color:var(--err)}
+  .nb .v.cold,.rbar .bv.cold,.tbl .num.cold{color:var(--cold)}
+  .rbar .bv .u,.tbl .num .u{font-size:.78em;color:var(--fg2);font-style:normal;
+    margin-left:1px;letter-spacing:0;font-weight:400}
+  /* 顶栏说明：圆形问号 + 点击展开的气泡。原来挂在页脚的长说明挪到这里，
+     不占正文高度，手机上也不用滚到底才能看到接线口径 */
+  .pgtop{position:relative}
+  /* 顶栏这一段是 nowrap 的长文本，flex 项默认 min-width:auto 会把它撑开，
+     360px 宽的手机上会把右侧按钮挤出屏幕 */
+  .pgtop .upd{min-width:0}
+  .qbtn{flex:0 0 auto;width:24px;height:24px;padding:0;border-radius:50%;
+    border:1px solid var(--line);background:var(--bg3);color:var(--fg2);
+    font:600 13px/1 ui-monospace,Menlo,Consolas,monospace;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center}
+  .qbtn:hover,.qbtn.on{border-color:var(--acc);color:var(--acc)}
+  .help{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:40;
+    width:min(400px,calc(100vw - 28px));background:var(--bg2);
+    border:1px solid var(--line);border-radius:12px;padding:11px 13px;
+    font-size:11.5px;line-height:1.75;color:var(--fg2);
+    box-shadow:0 14px 30px rgba(0,0,0,.28);text-align:left}
+  .help.on{display:block}
+  .help code{background:var(--bg3);border:1px solid var(--line);border-radius:5px;
+    padding:1px 5px;font-size:11px}
+  /* 导出下拉：挂在「导出」按钮下方右侧对齐，跟说明气泡同一套卡片样式 */
+  .btn.on{border-color:var(--acc);color:var(--acc)}
+  .expmenu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:45;
+    min-width:196px;background:var(--bg2);border:1px solid var(--line);
+    border-radius:10px;padding:4px;box-shadow:0 14px 30px rgba(0,0,0,.28)}
+  .expmenu.on{display:block}
+  .expmenu a{display:block;padding:7px 10px;border-radius:7px;font-size:12.5px;
+    color:var(--fg);text-decoration:none;white-space:nowrap}
+  .expmenu a:hover{background:var(--bg3);color:var(--acc)}
+  .expmenu a small{display:block;font-size:10.5px;color:var(--fg2);margin-top:1px}
+  /* 每日表（月 / 年视图）：日期行可点开该日整点；展开块缩进在日期行下方 */
+  .tbl .dr{cursor:pointer;user-select:none;-webkit-user-select:none}
+  .tbl .dr:hover{background:var(--bg2)}
+  .tbl .dr .dc{display:inline-block;width:11px;color:var(--fg2);font-size:10px}
+  .tbl .dr[aria-expanded="true"] .dc{color:var(--acc)}
+  .tbl .dbody[data-b]{background:var(--bg2);border-radius:8px;padding:0 6px;
+    margin:2px 0 6px}
+  .tbl .dbody[data-b] .tr{margin:0 -6px;padding:7px 6px}
+  @media (max-width:520px){
+    .now2{grid-template-columns:1fr 1fr;gap:9px}
+    .now2 .nb.p{grid-column:1/-1}
+    .nb .v{font-size:30px}
+    .tbl .tr{grid-template-columns:1fr 68px 70px 80px;gap:5px}
+    .tbl .num .u{font-size:.72em}
+  }
+</style>
+</head>
+<body>
+
+<div id="topbar"></div>
+
+<div class="wrap">
+  <div class="pgtop">
+    <span class="upd" id="updAt">加载中…</span>
+    <button class="qbtn" id="btnHelp" aria-label="页面说明" title="页面说明">?</button>
+    <button class="btn" id="btnExport" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
+    <button class="btn" id="btnRefresh"><span class="ic">↻</span>刷新</button>
+    <div class="expmenu" id="expMenu">
+      <a href="#" data-e="view" id="expView">明细 · 当前范围</a>
+      <a href="#" data-e="all">明细 · 全部<small>保留期内的全部日文件</small></a>
+      <a href="#" data-e="daily">日汇总<small>dhtdaily.csv</small></a>
+      <a href="#" data-e="hourly">整点存档<small>dhthourly.csv</small></a>
+    </div>
+    <div class="help" id="helpPop">
+      传感器 AHT20（温湿度，地址 0x38）+ BMP280（气压，0x76/0x77），共用一条 I2C：
+      SDA 接 <code>GPIO<span id="fSda">4</span></code>、SCL 接
+      <code>GPIO<span id="fScl">5</span></code>，VDD 接 3.3V。每
+      <span id="fPeriod">10</span> 分钟在整点刻度（:00、:10 …）采一组，写入板上
+      <code>dht-YYYYMMDD.csv</code>（每行 <code>unix 秒,时间,温度,湿度,气压</code>），
+      明细保留 <span id="fKeep">365</span> 天；打开本页或点刷新时现读一次最新值。
+      每日汇总（均温 / 最低 / 最高，含气压）在次日第一组数据写入时生成一行，存在
+      <code>dhtdaily.csv</code>，月与年视图都读这一份。整点（本地分钟为 0）那一组
+      另记入 <code>dhthourly.csv</code>（<code>日期,时,温度,湿度,气压</code>，每小时
+      一行，长期保留）。读数精度：温度 ±0.3 °C、湿度 ±2 %RH、气压 ±1 hPa。<br>
+      适宜范围按温度 18–26 °C、湿度 40–60 % 判定：区间内为绿色，接近边界转黄，
+      明显越界转红或蓝（温度偏低）。气压不做适宜判定。<br>
+      曲线里温度走左轴、湿度走右轴，<b>气压走右轴外侧的次坐标轴</b>（紫色，刻度为
+      整数 hPa）；三条线共用时间轴，可悬停取值。<br>
+      <b>区间统计</b>：淡绿底是适宜区间，实心段是本次的最低~最高；▼ 与它正上方的
+      气泡是平均值，范围块左右的数值是最低与最高，下方小字是记录时间。<br>
+      <b>整点数据</b>：按天分组，组头写日期与当天的温湿度、气压区间，点日期展开该天的
+      整点值；整点取该小时 :00 那一组（升级前的历史数据没有 :00 组时取该小时最后
+      一组，并显示实际时刻）。月与年视图的每日明细同样点日期展开到小时。<br>
+      右上「导出 ▾」按当前范围下载明细 CSV，也可下载保留期内的全部明细、日汇总
+      与整点存档。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="hd">最新一组<span class="sp"></span><span class="muted small" id="pinInfo"></span></h2>
+    <div class="now2">
+      <div class="nb t"><div class="v" id="nowT">—</div><div class="k" id="nowTK">温度 °C</div></div>
+      <div class="nb h"><div class="v" id="nowH">—</div><div class="k" id="nowHK">湿度 %</div></div>
+      <div class="nb p"><div class="v" id="nowP">—</div><div class="k" id="nowPK">气压 hPa</div></div>
+    </div>
+    <p class="hline">
+      <span class="dot" id="stDot"></span><span id="stTxt">读取中…</span>
+      <span class="sp"></span><span id="stAt"></span>
+    </p>
+  </div>
+
+  <div class="chips" id="rangeChips">
+    <span class="lbl">范围</span>
+    <button data-r="today">今日</button>
+    <button data-r="7d" class="on">7 天</button>
+    <button data-r="month">本月</button>
+    <select class="monthsel" id="monthSel"><option value="">历史月份</option></select>
+    <button data-r="year">今年</button>
+  </div>
+
+  <div class="card" id="cardDetail">
+    <h2 class="hd">曲线<span class="sp"></span><span class="muted small" id="cntTxt"></span></h2>
+    <div class="chart" id="chart"></div>
+  </div>
+
+  <div class="card" id="cardDaily" style="display:none">
+    <h2 class="hd">每日范围<span class="sp"></span><span class="muted small" id="cntTxt2"></span></h2>
+    <div class="chart" id="chartT"></div>
+  </div>
+
+  <div class="card">
+    <h2 class="hd">区间统计<span class="sp"></span><span class="muted small" id="statTxt"></span></h2>
+    <div class="stat" id="stat"></div>
+  </div>
+
+  <div class="card">
+    <h2 class="hd"><span id="tblTitle">整点数据</span><span class="sp"></span>
+      <span class="muted small" id="tblNote"></span></h2>
+    <div class="tbl" id="tbl"><div class="empty muted small">加载中…</div></div>
+  </div>
+
+  </div>
+  <p class="foot">Copyright © 2026 <a href="https://www.isunding.com/" target="_blank" rel="noopener">Jimmy Xie</a>. All Rights Reserved.</p>
+</div>
+
+<script src="/ui.js?v=20261212a"></script>
+<script>
+"use strict";
+MR.mountTop("温湿度");
+var $ = MR.$, esc = MR.esc;
+
+/* 视图状态：RANGE=today / 7d / month / year；MONTH 仅在 month 且看历史月份时有值 */
+var RANGE = "7d";
+var MONTH = "";
+var MODE = "rows";        // rows=明细，days=每日汇总
+var ALL = [];             // 明细点（升序）
+var DAYS = [];            // 每日汇总
+var META = { on: 1, bus: 0, sda: 4, scl: 5, period_ms: 600000,
+             err: "", keep: 365, now: {} };
+
+function csvLine(s) {
+  var out = [], cur = "", q = false, i, c;
+  for (i = 0; i < s.length; i++) {
+    c = s.charAt(i);
+    if (q) {
+      if (c === '"') {
+        if (s.charAt(i + 1) === '"') { cur += '"'; i++; }
+        else q = false;
+      } else cur += c;
+    } else if (c === '"') {
+      q = true;
+    } else if (c === ",") {
+      out.push(cur); cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+function p2(n) { return n < 10 ? "0" + n : "" + n; }
+function fixed(v, d) {
+  return (v == null || isNaN(v)) ? "—" : Number(v).toFixed(d == null ? 1 : d);
+}
+
+/* 舒适区间：温度 18–26 °C、湿度 40–60 %。落在区间内为绿；离边界不到 2 个单位
+   为黄（略高 / 略低）；再远为红；温度偏低用蓝，避免和「过热」混淆。 */
+var T_OK = [18, 26], H_OK = [40, 60];
+
+function tLevel(t) {
+  if (t == null || isNaN(t)) return ["", ""];
+  if (t < T_OK[0] - 2) return ["cold", "偏冷"];
+  if (t < T_OK[0]) return ["cold", "略低"];
+  if (t <= T_OK[1]) return ["ok", "适宜"];
+  if (t <= T_OK[1] + 2) return ["warm", "略高"];
+  return ["err", "偏热"];
+}
+
+function hLevel(h) {
+  if (h == null || isNaN(h)) return ["", ""];
+  if (h < H_OK[0]) return ["warm", h < H_OK[0] - 10 ? "过干" : "略干"];
+  if (h <= H_OK[1]) return ["ok", "适宜"];
+  return ["warm", h > H_OK[1] + 10 ? "过湿" : "略湿"];
+}
+
+/* 气压没有通用的适宜区间：不判定，也不着色，返回空状态词 */
+function noLevel() { return ["", ""]; }
+
+/* 时间标签：一天内看 时:分，更长的看 日-时 */
+function tlabel(ts, withDate) {
+  var d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return "";
+  var hm = p2(d.getHours()) + ":" + p2(d.getMinutes());
+  return withDate ? p2(d.getMonth() + 1) + "-" + p2(d.getDate()) + " " + hm : hm;
+}
+
+/* 记录时间：当天只给 时:分，跨天补上 月-日 */
+function shortTime(ts) {
+  var d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return "";
+  var hm = p2(d.getHours()) + ":" + p2(d.getMinutes());
+  var now = new Date();
+  if (d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+    return hm;
+  }
+  return p2(d.getMonth() + 1) + "-" + p2(d.getDate()) + " " + hm;
+}
+
+/* 汇总里的日期键 YYYYMMDD → MM-DD */
+function dlabel(d) {
+  return d && d.length === 8 ? d.substr(4, 2) + "-" + d.substr(6, 2) : (d || "");
+}
+
+/* ================= 图表 =================
+   不引第三方库：图表全部在浏览器端画，板子只发数据。 */
+function svgEl(tag, attrs) {
+  var e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (var k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+
+/* Catmull-Rom 转三次贝塞尔，与天气页同一套平滑系数 */
+/* 折线连接：早先用了三次贝塞尔平滑，采样间隔一不均匀（重启补点、手动现读）
+   曲线就会过冲，出现看着像「扭曲」的假峰谷。数据本来就是十分钟一组的台阶，
+   直线段才是最诚实的画法。 */
+function linePath(pts) {
+  if (pts.length < 2) return "";
+  var d = "M" + pts[0][0].toFixed(1) + " " + pts[0][1].toFixed(1);
+  for (var i = 1; i < pts.length; i++) {
+    d += "L" + pts[i][0].toFixed(1) + " " + pts[i][1].toFixed(1);
+  }
+  return d;
+}
+
+/* 刻度步长取 1 / 2 / 5 的整数倍，轴范围保证最小跨度。
+   紧贴 min/max 的轴会把 DHT11 那 1°C 的量化噪声放大成锯齿状。 */
+function niceStep(x) {
+  var p = Math.pow(10, Math.floor(Math.log(x) / Math.LN10));
+  var n = x / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+
+function niceRange(lo, hi, minSpan) {
+  var span = Math.max(hi - lo, minSpan || 1);
+  var mid = (lo + hi) / 2;
+  lo = mid - span / 2;
+  hi = mid + span / 2;
+  var step = niceStep(span / 2);
+  return [Math.floor(lo / step) * step, Math.ceil(hi / step) * step];
+}
+
+function chartSize() {
+  var NARROW = (window.innerWidth || 900) <= 520;
+  /* 左轴放温度（"-10°"），右轴内侧放湿度（"100%"），外侧放气压（"1012"）：
+     右侧留白要同时容下两组刻度，少了会被视口裁掉 */
+  return NARROW ? { W: 430, H: 210, P: { l: 44, r: 78, t: 14, b: 26 } }
+                : { W: 660, H: 210, P: { l: 50, r: 84, t: 14, b: 26 } };
+}
+
+/* 明细曲线：温度走左轴，湿度走右轴内侧，气压走右轴外侧——两者都是次坐标轴，
+   三条线共用同一条时间轴。气压与湿度的量纲差得远，只能各自一根刻度。 */
+function drawChart(host, pts, withDate) {
+  host.innerHTML = "";
+  var S = chartSize();
+  var W = S.W, H = S.H, P = S.P;
+  var iw = W - P.l - P.r, ih = H - P.t - P.b;
+
+  if (pts.length < 2) {
+    host.innerHTML = '<div class="empty muted small">' +
+      "数据积累中：每 10 分钟一组，至少两组才会画出曲线</div>";
+    return;
+  }
+
+  var t0 = pts[0].ts, t1 = pts[pts.length - 1].ts;
+  var span = t1 - t0 > 0 ? t1 - t0 : 1;
+  function X(ts) { return P.l + (ts - t0) / span * iw; }
+
+  var tlo = Infinity, thi = -Infinity, hlo = Infinity, hhi = -Infinity;
+  pts.forEach(function (p) {
+    if (p.t < tlo) tlo = p.t;
+    if (p.t > thi) thi = p.t;
+    if (p.h < hlo) hlo = p.h;
+    if (p.h > hhi) hhi = p.h;
+  });
+  var TR = niceRange(tlo, thi, 4);
+  var HR = niceRange(hlo, hhi, 10);
+  if (HR[0] < 0) HR[0] = 0;
+  if (HR[1] > 100) HR[1] = 100;
+  if (HR[1] - HR[0] < 1) HR[1] = HR[0] + 1;
+
+  /* 气压在次坐标轴上，缺读数的组跳过，不参与量程也不连线 */
+  var ppts = pts.filter(function (p) { return p.p != null && !isNaN(p.p); });
+  var PR = null;
+  if (ppts.length) {
+    var plo = Infinity, phi = -Infinity;
+    ppts.forEach(function (p) {
+      if (p.p < plo) plo = p.p;
+      if (p.p > phi) phi = p.p;
+    });
+    PR = niceRange(plo, phi, 6);
+  }
+
+  function YT(v) { return P.t + ih - (v - TR[0]) / (TR[1] - TR[0]) * ih; }
+  function YH(v) { return P.t + ih - (v - HR[0]) / (HR[1] - HR[0]) * ih; }
+  function YP(v) { return P.t + ih - (v - PR[0]) / (PR[1] - PR[0]) * ih; }
+
+  var svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H,
+                           preserveAspectRatio: "xMidYMid meet" });
+
+  /* 三条网格线对应左轴的三个刻度，多画会让人以为刻度与线错位 */
+  for (var g = 0; g <= 2; g++) {
+    var gy = P.t + ih * g / 2;
+    svg.appendChild(svgEl("line", { x1: P.l, y1: gy, x2: W - P.r, y2: gy,
+      stroke: "var(--line)", "stroke-width": 1, opacity: .55 }));
+  }
+
+  var series = [
+    [pts.map(function (p) { return [X(p.ts), YT(p.t)]; }), "#ff9540"],
+    [pts.map(function (p) { return [X(p.ts), YH(p.h)]; }), "#58a6ff"]
+  ];
+  if (PR) {
+    series.push([ppts.map(function (p) { return [X(p.ts), YP(p.p)]; }),
+                 "#a371f7"]);
+  }
+  series.forEach(function (s) {
+    svg.appendChild(svgEl("path", { d: linePath(s[0]), fill: "none",
+      stroke: s[1], "stroke-width": 1.9, "stroke-linejoin": "round",
+      "stroke-linecap": "round" }));
+  });
+
+  var last = pts[pts.length - 1];
+  svg.appendChild(svgEl("circle", { cx: X(last.ts), cy: YT(last.t), r: 3.4,
+    fill: "#ff9540" }));
+  svg.appendChild(svgEl("circle", { cx: X(last.ts), cy: YH(last.h), r: 3.4,
+    fill: "#58a6ff" }));
+  if (PR && ppts.length) {
+    var lp = ppts[ppts.length - 1];
+    svg.appendChild(svgEl("circle", { cx: X(lp.ts), cy: YP(lp.p), r: 3.2,
+      fill: "#a371f7" }));
+  }
+
+  var xh = W - P.r + 5;          // 湿度：右轴内侧
+  var xp = W - P.r + 46;         // 气压：右轴外侧
+  [0, 0.5, 1].forEach(function (f) {
+    var ty = P.t + ih * (1 - f) + 3.5;
+    var t1e = svgEl("text", { x: P.l - 5, y: ty, "text-anchor": "end",
+      "font-size": 10, fill: "var(--fg2)" });
+    t1e.textContent = Math.round(TR[0] + (TR[1] - TR[0]) * f) + "°";
+    svg.appendChild(t1e);
+    var t2e = svgEl("text", { x: xh, y: ty, "text-anchor": "start",
+      "font-size": 10, fill: "var(--fg2)" });
+    t2e.textContent = Math.round(HR[0] + (HR[1] - HR[0]) * f) + "%";
+    svg.appendChild(t2e);
+    if (PR) {
+      var t3e = svgEl("text", { x: xp, y: ty, "text-anchor": "start",
+        "font-size": 10, fill: "#a371f7", opacity: .85 });
+      t3e.textContent = Math.round(PR[0] + (PR[1] - PR[0]) * f);
+      svg.appendChild(t3e);
+    }
+  });
+
+  [0, 0.5, 1].forEach(function (f) {
+    var ts = t0 + span * f;
+    var tx = svgEl("text", { x: X(ts), y: H - 8, "font-size": 10.5,
+      fill: "var(--fg2)",
+      "text-anchor": f === 0 ? "start" : (f === 1 ? "end" : "middle") });
+    tx.textContent = tlabel(ts, withDate);
+    svg.appendChild(tx);
+  });
+
+  host.appendChild(svg);
+
+  var lg = document.createElement("div");
+  lg.className = "legend";
+  lg.innerHTML = '<span><i style="background:#ff9540"></i>温度 °C（左轴）</span>' +
+                 '<span><i style="background:#58a6ff"></i>湿度 %（右轴）</span>' +
+                 (PR ? '<span><i style="background:#a371f7"></i>' +
+                       "气压 hPa（次坐标轴）</span>" : "");
+  host.appendChild(lg);
+
+  var tipEl = document.createElement("div");
+  tipEl.className = "tip";
+  tipEl.textContent = "点击或悬停查看某一组的数值";
+  host.appendChild(tipEl);
+
+  var vline = svgEl("line", { x1: 0, y1: P.t, x2: 0, y2: P.t + ih,
+    stroke: "var(--acc)", "stroke-width": 1, "stroke-dasharray": "3 3",
+    opacity: 0 });
+  svg.appendChild(vline);
+
+  function pick(clientX) {
+    var r = svg.getBoundingClientRect();
+    var px = (clientX - r.left) / r.width * W;
+    var want = t0 + (px - P.l) / (iw || 1) * span;
+    var best = 0, bd = Infinity;
+    for (var i = 0; i < pts.length; i++) {
+      var d = Math.abs(pts[i].ts - want);
+      if (d < bd) { bd = d; best = i; }
+    }
+    var p = pts[best];
+    vline.setAttribute("x1", X(p.ts));
+    vline.setAttribute("x2", X(p.ts));
+    vline.setAttribute("opacity", .8);
+    tipEl.textContent = tlabel(p.ts, true) + " · 温度 " + fixed(p.t) +
+      " °C · 湿度 " + fixed(p.h) + " %" +
+      (p.p == null ? "" : " · 气压 " + fixed(p.p) + " hPa");
+  }
+
+  var hit = svgEl("rect", { x: P.l, y: P.t, width: iw, height: ih,
+    fill: "transparent" });
+  hit.addEventListener("mousemove", function (ev) { pick(ev.clientX); });
+  hit.addEventListener("touchstart", function (ev) {
+    if (ev.touches && ev.touches[0]) pick(ev.touches[0].clientX);
+  }, { passive: true });
+  hit.addEventListener("touchmove", function (ev) {
+    if (ev.touches && ev.touches[0]) pick(ev.touches[0].clientX);
+  }, { passive: true });
+  hit.addEventListener("mouseleave", function () {
+    vline.setAttribute("opacity", 0);
+    tipEl.textContent = "点击或悬停查看某一组的数值";
+  });
+  svg.appendChild(hit);
+}
+
+/* 每日范围带：上沿最高、下沿最低，中间叠日均线。key 为 "t" 温度 / "h" 湿度 /
+   "p" 气压；气压的刻度只写整数，单位放在小标题里 */
+var DAY_CFG = {
+  t: { c: "#ff9540", u: "°", a: "ta", lo: "tmin", hi: "tmax", span: 4, clamp: 0 },
+  h: { c: "#58a6ff", u: "%", a: "ha", lo: "hmin", hi: "hmax", span: 10, clamp: 1 },
+  p: { c: "#a371f7", u: "", a: "pa", lo: "pmin", hi: "pmax", span: 10, clamp: 0 }
+};
+
+function drawDaily(host, days, key) {
+  var CFG = DAY_CFG[key];
+  /* 气压在早期汇总行里没有，只有温湿度的日子不参与，避免画成 0 */
+  days = days.filter(function (d) { return d[CFG.a] != null && !isNaN(d[CFG.a]); });
+  host.innerHTML = "";
+  if (!days.length) {
+    host.innerHTML = MR.empty("暂无每日汇总：当天数据在次日第一组写入时生成");
+    return;
+  }
+  if (days.length < 2) {
+    host.innerHTML = MR.empty("每日汇总目前只有 1 天，至少两天才画得出范围带");
+    return;
+  }
+  var color = CFG.c, unit = CFG.u;
+  var aK = CFG.a, loK = CFG.lo, hiK = CFG.hi;
+
+  var S = chartSize();
+  var W = S.W, P = { l: S.P.l, r: 16, t: S.P.t, b: S.P.b };
+  var H = 190;
+  var iw = W - P.l - P.r, ih = H - P.t - P.b;
+  var n = days.length;
+  function X(i) { return P.l + (n === 1 ? iw / 2 : i * iw / (n - 1)); }
+
+  var lo = Infinity, hi = -Infinity;
+  days.forEach(function (d) {
+    if (d[loK] < lo) lo = d[loK];
+    if (d[hiK] > hi) hi = d[hiK];
+  });
+  var nr = niceRange(lo, hi, CFG.span);
+  lo = nr[0];
+  hi = nr[1];
+  if (CFG.clamp) {
+    if (lo < 0) lo = 0;
+    if (hi > 100) hi = 100;
+  }
+  function Y(v) { return P.t + ih - (v - lo) / (hi - lo) * ih; }
+
+  var svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H,
+                           preserveAspectRatio: "xMidYMid meet" });
+  for (var g = 0; g <= 2; g++) {
+    var gy = P.t + ih * g / 2;
+    svg.appendChild(svgEl("line", { x1: P.l, y1: gy, x2: W - P.r, y2: gy,
+      stroke: "var(--line)", "stroke-width": 1, opacity: .55 }));
+  }
+
+  var band = "", k;
+  days.forEach(function (d, i) {
+    band += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(d[hiK]).toFixed(1);
+  });
+  for (k = n - 1; k >= 0; k--) {
+    band += "L" + X(k).toFixed(1) + " " + Y(days[k][loK]).toFixed(1);
+  }
+  svg.appendChild(svgEl("path", { d: band + "Z", fill: color, opacity: .18,
+    stroke: "none" }));
+
+  var line = "";
+  days.forEach(function (d, i) {
+    line += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(d[aK]).toFixed(1);
+  });
+  svg.appendChild(svgEl("path", { d: line, fill: "none", stroke: color,
+    "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+
+  [0, 0.5, 1].forEach(function (f) {
+    var ty = P.t + ih * (1 - f) + 3.5;
+    var tx = svgEl("text", { x: P.l - 5, y: ty, "text-anchor": "end",
+      "font-size": 10, fill: "var(--fg2)" });
+    tx.textContent = Math.round(lo + (hi - lo) * f) + unit;
+    svg.appendChild(tx);
+  });
+
+  [0, 0.5, 1].forEach(function (f) {
+    var i = Math.round((n - 1) * f);
+    var tx = svgEl("text", { x: X(i), y: H - 8, "font-size": 10.5,
+      fill: "var(--fg2)",
+      "text-anchor": f === 0 ? "start" : (f === 1 ? "end" : "middle") });
+    tx.textContent = dlabel(days[i].d);
+    svg.appendChild(tx);
+  });
+
+  host.appendChild(svg);
+
+  var lg = document.createElement("div");
+  lg.className = "legend";
+  lg.innerHTML = '<span><i style="background:' + color +
+    ';opacity:.3"></i>每日最高–最低</span>' +
+    '<span><i style="background:' + color + '"></i>日均</span>';
+  host.appendChild(lg);
+}
+
+/* ================= 各区块渲染 ================= */
+function paintNow() {
+  var n = META.now || {};
+  var lvT = tLevel(n.t), lvH = hLevel(n.h);
+  if (n.t == null || isNaN(n.t)) {
+    $("nowT").className = "v";
+    $("nowT").innerHTML = '<span class="none">—</span>';
+    $("nowH").className = "v";
+    $("nowH").innerHTML = '<span class="none">—</span>';
+    $("nowTK").textContent = "温度 °C";
+    $("nowHK").textContent = "湿度 %";
+  } else {
+    /* 数字颜色跟着舒适度走，单位保持灰色，避免整块变红看不清数值 */
+    $("nowT").className = "v " + lvT[0];
+    $("nowT").innerHTML = fixed(n.t) + '<i class="u">°C</i>';
+    $("nowH").className = "v " + lvH[0];
+    $("nowH").innerHTML = fixed(n.h) + '<i class="u">%</i>';
+    $("nowTK").textContent = "温度 °C · " + lvT[1];
+    $("nowHK").textContent = "湿度 % · " + lvH[1];
+  }
+  /* 气压不做适宜判定，只显示数值；读不到气压时整块显示 —，不影响温湿度 */
+  if (n.p == null || isNaN(n.p)) {
+    $("nowP").className = "v";
+    $("nowP").innerHTML = '<span class="none">—</span>';
+    $("nowPK").textContent = "气压 hPa";
+  } else {
+    $("nowP").className = "v";
+    $("nowP").innerHTML = fixed(n.p) + '<i class="u">hPa</i>';
+    $("nowPK").textContent = "气压 hPa";
+  }
+
+  var dot = $("stDot"), txt = $("stTxt"), at = $("stAt");
+  dot.className = "dot";
+  if (!META.on) {
+    txt.textContent = "未启用";
+    txt.className = "bad";
+    at.textContent = "配置中 env.on 为 0";
+  } else if (META.err) {
+    dot.className = "dot err";
+    txt.textContent = "传感器" + META.err;
+    txt.className = "bad";
+    at.textContent = "检查 SDA 是否接 GPIO" + META.sda + "、SCL 是否接 GPIO" +
+      META.scl + "、VDD 是否接 3.3V";
+  } else if (n.ts) {
+    dot.className = "dot on";
+    txt.textContent = "传感器正常";
+    txt.className = "";
+    at.textContent = "采样于 " + n.ts;
+  } else {
+    txt.textContent = "等待首次采样";
+    txt.className = "";
+    at.textContent = "";
+  }
+  $("pinInfo").textContent = "I2C · SDA" + META.sda + "/SCL" + META.scl +
+    " · 每 " + Math.round(META.period_ms / 60000) +
+    " 分钟整点采一组 · 打开页面现读一次";
+  $("fSda").textContent = META.sda;
+  $("fScl").textContent = META.scl;
+  $("fPeriod").textContent = Math.round(META.period_ms / 60000);
+  $("fKeep").textContent = META.keep || 365;
+}
+
+/* 区间条：一条横向轨道画出本次区间的 min~max，▼ 指向平均值。
+   淡绿底是适宜区间；温度固定 0–40 °C、湿度 0–100 %、气压 950–1050 hPa 作量程，
+   量程固定才能跨区间横向比较（自适应量程下两个区间看起来一样长）。
+
+   三个数值标签都跟着自己的位置走：▼ 正上方是平均值气泡，范围块左右外侧
+   是最低与最高（带记录时间）。靠轨道边缘时改为贴边对齐，不出卡片。 */
+function paintBars(items) {
+  $("stat").innerHTML = items.map(function (it) {
+    var span = it.hi - it.lo || 1;
+    function pc(v) {
+      return Math.max(0, Math.min(100, (v - it.lo) / span * 100));
+    }
+    var l = pc(it.min), r = pc(it.max), m = pc(it.avg);
+    var lv = it.level(it.avg);
+    /* ok 为 null 的通道（气压）不画适宜区，只给范围与平均值 */
+    var zl = it.ok ? pc(it.ok[0]) : 0, zr = it.ok ? pc(it.ok[1]) : 0;
+    var zone = it.ok
+      ? '<div class="zone" style="left:' + zl.toFixed(1) + "%;width:" +
+        Math.max(zr - zl, 0).toFixed(1) + '%"></div>' +
+        '<i class="zb" style="left:' + zl.toFixed(1) + '%"></i>' +
+        '<i class="zb" style="left:' + zr.toFixed(1) + '%"></i>'
+      : "";
+    /* 平均值气泡：居中在 ▼ 上方，宽度未知，用 clamp 保证两端都不出轨道 */
+    var al = "clamp(60px," + m.toFixed(1) + "%,calc(100% - 60px))";
+    /* 极值标签的横向位置：数值与时间共用，区别只在给不给空白余量。
+       数值右端贴区块左端、时间同源；靠近轨道尽头时用 max/min 兜住，
+       宁可压住区块一点，也不让文字跑到白条外面 */
+    function side(isMin, w) {
+      var x = (isMin ? l : r).toFixed(1) + "%";
+      return isMin
+        ? "left:max(" + w + "px," + x + ");--tx:calc(-100% - 7px)"
+        : "left:min(calc(100% - " + w + "px)," + x + ");--tx:7px";
+    }
+    function lab(isMin, val, tag) {
+      var lv2 = it.level(val);
+      return '<span class="lb ' + lv2[0] + '" style="' +
+        side(isMin, it.labw || 46) + '">' +
+        fixed(val) + '<i class="u">' + it.unit + "</i></span>" +
+        (tag ? '<span class="lt" style="' + side(isMin, it.timw || 64) + '">' +
+          esc(tag) +
+          "</span>" : "");
+    }
+    return '<div class="rbar">' +
+      '<div class="bk"><span class="bl">' + esc(it.name) + ' 区间</span>' +
+      (lv[1] ? '<span class="bv ' + lv[0] + '">' + esc(lv[1]) + "</span>" : "") +
+      "</div>" +
+      '<div class="track">' + zone +
+      '<div class="span ' + it.kind + '" style="left:' + l.toFixed(1) +
+      "%;width:" + Math.max(r - l, 1.5).toFixed(1) + '%"></div>' +
+      '<div class="mk ' + it.kind + '" style="left:' + m.toFixed(1) +
+      '%"></div>' +
+      '<span class="av ' + lv[0] + '" style="left:' + al + '">' +
+      "平均 " + fixed(it.avg) + '<i class="u">' + it.unit + "</i>" +
+      "</span>" +
+      lab(true, it.min, it.minTag) + lab(false, it.max, it.maxTag) +
+      "</div></div>";
+  }).join("");
+}
+
+/* 明细统计：区间内温度与湿度的最低 / 最高 / 平均 */
+function paintDetailStats(pts, tag) {
+  $("statTxt").textContent = tag + " · " + pts.length + " 组";
+  if (!pts.length) {
+    $("stat").innerHTML = '<div class="k" style="grid-column:1/-1">暂无数据</div>';
+    return;
+  }
+  var t = pts.map(function (p) { return p.t; });
+  var h = pts.map(function (p) { return p.h; });
+  function avg(a) {
+    var s = 0;
+    for (var i = 0; i < a.length; i++) s += a[i];
+    return s / a.length;
+  }
+  /* 极值要连它发生在哪一组一起报，否则看到 25.8 °C 不知道是什么时候 */
+  var tminP = pts[0], tmaxP = pts[0], hminP = pts[0], hmaxP = pts[0];
+  pts.forEach(function (p) {
+    if (p.t < tminP.t) tminP = p;
+    if (p.t > tmaxP.t) tmaxP = p;
+    if (p.h < hminP.h) hminP = p;
+    if (p.h > hmaxP.h) hmaxP = p;
+  });
+  var bars = [
+    { name: "温度", kind: "t", unit: " °C", min: tminP.t, max: tmaxP.t, avg: avg(t),
+      minTag: shortTime(tminP.ts), maxTag: shortTime(tmaxP.ts),
+      lo: 0, hi: 40, ok: T_OK, level: tLevel },
+    { name: "湿度", kind: "h", unit: " %", min: hminP.h, max: hmaxP.h, avg: avg(h),
+      minTag: shortTime(hminP.ts), maxTag: shortTime(hmaxP.ts),
+      lo: 0, hi: 100, ok: H_OK, level: hLevel }
+  ];
+  var pp = pts.filter(function (p) { return p.p != null && !isNaN(p.p); });
+  if (pp.length) {
+    var pminP = pp[0], pmaxP = pp[0], sp = 0;
+    pp.forEach(function (p) {
+      sp += p.p;
+      if (p.p < pminP.p) pminP = p;
+      if (p.p > pmaxP.p) pmaxP = p;
+    });
+    bars.push({ name: "气压", kind: "p", unit: " hPa", min: pminP.p, max: pmaxP.p,
+      avg: sp / pp.length, minTag: shortTime(pminP.ts),
+      maxTag: shortTime(pmaxP.ts), labw: 58, timw: 66,
+      lo: 950, hi: 1050, ok: null, level: noLevel });
+  }
+  paintBars(bars);
+}
+
+/* 汇总统计：日均的均值，以及区间内出现过的最高 / 最低 */
+function paintDailyStats(days, tag) {
+  $("statTxt").textContent = tag + " · " + days.length + " 天";
+  if (!days.length) {
+    $("stat").innerHTML = '<div class="k" style="grid-column:1/-1">暂无数据</div>';
+    return;
+  }
+  var ta = 0, ha = 0;
+  var tminD = days[0], tmaxD = days[0], hminD = days[0], hmaxD = days[0];
+  days.forEach(function (d) {
+    ta += d.ta; ha += d.ha;
+    if (d.tmax > tmaxD.tmax) tmaxD = d;
+    if (d.tmin < tminD.tmin) tminD = d;
+    if (d.hmax > hmaxD.hmax) hmaxD = d;
+    if (d.hmin < hminD.hmin) hminD = d;
+  });
+  var bars = [
+    { name: "温度", kind: "t", unit: " °C", min: tminD.tmin, max: tmaxD.tmax,
+      avg: ta / days.length, minTag: dlabel(tminD.d), maxTag: dlabel(tmaxD.d),
+      lo: 0, hi: 40, ok: T_OK, level: tLevel },
+    { name: "湿度", kind: "h", unit: " %", min: hminD.hmin, max: hmaxD.hmax,
+      avg: ha / days.length, minTag: dlabel(hminD.d), maxTag: dlabel(hmaxD.d),
+      lo: 0, hi: 100, ok: H_OK, level: hLevel }
+  ];
+  var pd = days.filter(function (d) { return d.pa != null && !isNaN(d.pa); });
+  if (pd.length) {
+    var pminD = pd[0], pmaxD = pd[0], sa = 0;
+    pd.forEach(function (d) {
+      sa += d.pa;
+      if (d.pmin < pminD.pmin) pminD = d;
+      if (d.pmax > pmaxD.pmax) pmaxD = d;
+    });
+    bars.push({ name: "气压", kind: "p", unit: " hPa", min: pminD.pmin,
+      max: pmaxD.pmax, avg: sa / pd.length, minTag: dlabel(pminD.d),
+      maxTag: dlabel(pmaxD.d), labw: 58, timw: 66,
+      lo: 950, hi: 1050, ok: null, level: noLevel });
+  }
+  paintBars(bars);
+}
+
+/* 整点表：按天分组，每天一组、组内按小时——对齐采样后取该小时 :00 那一组，
+   老数据没有 :00 组时取该小时最后一组（显示实际时分）。组头写日期与当天全量
+   （不只整点）的温湿度区间，点组头展开。默认全部收起，展开状态记在 OPEN 里，
+   60 秒轮询刷新不会把正在看的那天收起来。 */
+var OPEN = {};
+
+function dayKey(ts) {
+  var d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return "";
+  return String(d.getFullYear()) + p2(d.getMonth() + 1) + p2(d.getDate());
+}
+
+function dayRows(dayPts) {
+  var rows = [], cur = -1, zero = null, last = null;
+  function flush() {
+    var p = zero || last;
+    if (p) rows.push(p);
+  }
+  dayPts.forEach(function (p) {
+    var k = Math.floor(p.ts / 3600);
+    if (k !== cur) { flush(); cur = k; zero = null; last = null; }
+    last = p;
+    if (!zero && new Date(p.ts * 1000).getMinutes() === 0) zero = p;
+  });
+  flush();
+  return rows.reverse();                 // 新的在上
+}
+
+function paintDetailTable(pts) {
+  var box = $("tbl");
+  $("tblTitle").textContent = "整点数据";
+  if (!pts.length) {
+    $("tblNote").textContent = "";
+    box.innerHTML = '<div class="empty muted small">暂无数据</div>';
+    return;
+  }
+  var groups = [], idx = {};
+  pts.forEach(function (p) {
+    var k = dayKey(p.ts);
+    if (!k) return;
+    if (!idx[k]) {
+      idx[k] = { k: k, pts: [] };
+      groups.push(idx[k]);
+    }
+    idx[k].pts.push(p);
+  });
+  groups.sort(function (a, b) { return a.k < b.k ? 1 : -1; });
+
+  $("tblNote").textContent = groups.length + " 天 · 点日期展开";
+
+  box.innerHTML = groups.map(function (g) {
+    var tmin = Infinity, tmax = -Infinity, hmin = Infinity, hmax = -Infinity;
+    var pmin = Infinity, pmax = -Infinity;
+    g.pts.forEach(function (p) {
+      if (p.t < tmin) tmin = p.t;
+      if (p.t > tmax) tmax = p.t;
+      if (p.h < hmin) hmin = p.h;
+      if (p.h > hmax) hmax = p.h;
+      if (p.p != null) {
+        if (p.p < pmin) pmin = p.p;
+        if (p.p > pmax) pmax = p.p;
+      }
+    });
+    var on = !!OPEN[g.k];
+    var head = '<div class="dhd" data-k="' + g.k + '" role="button" ' +
+      'tabindex="0" aria-expanded="' + (on ? "true" : "false") + '">' +
+      '<span class="dd">' + esc(dlabel(g.k)) + "</span>" +
+      '<span class="drs">' +
+      '<span class="rt"><i></i>温度 ' + fixed(tmin) + "–" + fixed(tmax) +
+      " °C</span>" +
+      '<span class="rh"><i></i>湿度 ' + fixed(hmin, 0) + "–" +
+      fixed(hmax, 0) + " %</span>" +
+      (pmin === Infinity ? "" :
+        '<span class="rp"><i></i>气压 ' + fixed(pmin) + "–" + fixed(pmax) +
+        " hPa</span>") +
+      "</span>" +
+      '<span class="dc">' + (on ? "▾" : "▸") + "</span></div>";
+    var body = '<div class="dbody"' +
+      (on ? ">" : ' style="display:none">') +
+      dayRows(g.pts).map(function (p) {
+        var td = new Date(p.ts * 1000);
+        return '<div class="tr"><span class="tm">' +
+          p2(td.getHours()) + ":" + p2(td.getMinutes()) + "</span>" +
+          '<span class="num ' + tLevel(p.t)[0] + '">' + fixed(p.t) +
+          '<i class="u"> °C</i></span>' +
+          '<span class="num ' + hLevel(p.h)[0] + '">' + fixed(p.h) +
+          '<i class="u"> %</i></span>' +
+          '<span class="num p">' + fixed(p.p) +
+          '<i class="u"> hPa</i></span></div>';
+      }).join("") + "</div>";
+    return '<div class="dgrp">' + head + body + "</div>";
+  }).join("");
+}
+
+/* 汇总表（月 / 年视图）：列出范围内全部日期，均值与范围同格显示；点一行展开
+   该日的整点值（/api/dht?range=hours，按日缓存；明细还在时由板端从明细算，
+   超过一年后从 dhthourly.csv 取）。 */
+var OPENH = {};           // 日期 → 是否展开
+var HOURS = {};           // 日期 → 整点数组 / "load"（请求中）/ null（无数据）
+
+function hoursHtml(d) {
+  var arr = HOURS[d];
+  if (arr === "load") {
+    return '<div class="tr"><span class="tm muted">整点数据加载中…</span></div>';
+  }
+  if (!arr || !arr.length) {
+    return '<div class="tr"><span class="tm muted">这一天没有整点记录</span></div>';
+  }
+  return arr.map(function (p) {
+    return '<div class="tr"><span class="tm">' + p2(p.hh) + ":" +
+      p2(p.mm || 0) + "</span>" +
+      '<span class="num ' + tLevel(p.t)[0] + '">' + fixed(p.t) +
+      '<i class="u"> °C</i></span>' +
+      '<span class="num ' + hLevel(p.h)[0] + '">' + fixed(p.h) +
+      '<i class="u"> %</i></span>' +
+      '<span class="num p">' + fixed(p.p) +
+      '<i class="u"> hPa</i></span></div>';
+  }).join("");
+}
+
+function paintDailyTable(days) {
+  var box = $("tbl");
+  $("tblTitle").textContent = "每日明细";
+  $("tblNote").textContent = days.length + " 天 · 点日期展开整点";
+  if (!days.length) {
+    box.innerHTML = '<div class="empty muted small">暂无每日汇总</div>';
+    return;
+  }
+  var rows = days.slice().reverse();     // 新的在上
+  var html = '<div class="tr hd"><span>日期</span>' +
+    '<span class="num">温度 °C</span><span class="num">湿度 %</span>' +
+    '<span class="num">气压 hPa</span></div>';
+  html += rows.map(function (d) {
+    var on = !!OPENH[d.d];
+    return '<div class="tr dr" data-d="' + d.d + '" role="button" tabindex="0" ' +
+      'aria-expanded="' + (on ? "true" : "false") + '"><span class="tm">' +
+      '<span class="dc">' + (on ? "▾" : "▸") + "</span> " + esc(dlabel(d.d)) +
+      '<span class="muted small"> · ' + d.n + " 组</span></span>" +
+      '<span class="num ' + tLevel(d.ta)[0] + '">' + fixed(d.ta) +
+      '<i class="u"> °C</i>' +
+      "<em>" + fixed(d.tmin) + "–" + fixed(d.tmax) + "</em></span>" +
+      '<span class="num ' + hLevel(d.ha)[0] + '">' + fixed(d.ha) +
+      '<i class="u"> %</i>' +
+      "<em>" + fixed(d.hmin) + "–" + fixed(d.hmax) + "</em></span>" +
+      '<span class="num p">' + fixed(d.pa) +
+      "<em>" + (d.pmin == null ? "" :
+        fixed(d.pmin) + "–" + fixed(d.pmax)) + "</em></span></div>" +
+      '<div class="dbody" data-b="' + d.d + '"' + (on ? "" : ' style="display:none"') +
+      ">" + hoursHtml(d.d) + "</div>";
+  }).join("");
+  box.innerHTML = html;
+}
+
+function rangeTag() {
+  if (RANGE === "today") return "今日";
+  if (RANGE === "7d") return "7 天";
+  if (RANGE === "year") return "今年";
+  var m = META.m || "";
+  return m.length === 6 ? m.substr(0, 4) + "-" + m.substr(4, 2) : "本月";
+}
+
+function render() {
+  paintNow();
+  var detail = MODE === "rows";
+  $("cardDetail").style.display = detail ? "" : "none";
+  $("cardDaily").style.display = detail ? "none" : "";
+  var tag = rangeTag();
+
+  if (detail) {
+    $("cntTxt").textContent = "共 " + ALL.length + " 组";
+    drawChart($("chart"), ALL, RANGE === "7d");
+    paintDetailStats(ALL, tag);
+    paintDetailTable(ALL);
+  } else {
+    $("cntTxt2").textContent = "共 " + DAYS.length + " 天";
+    var host = $("chartT");
+    host.innerHTML = "";
+    var st = document.createElement("div");
+    st.className = "sub";
+    st.textContent = "温度 °C";
+    host.appendChild(st);
+    var bt = document.createElement("div");
+    bt.className = "chart";
+    host.appendChild(bt);
+    drawDaily(bt, DAYS, "t");
+    var sh = document.createElement("div");
+    sh.className = "sub";
+    sh.textContent = "湿度 %";
+    host.appendChild(sh);
+    var bh = document.createElement("div");
+    bh.className = "chart";
+    host.appendChild(bh);
+    drawDaily(bh, DAYS, "h");
+    if (DAYS.some(function (d) { return d.pa != null; })) {
+      var sp = document.createElement("div");
+      sp.className = "sub";
+      sp.textContent = "气压 hPa";
+      host.appendChild(sp);
+      var bp = document.createElement("div");
+      bp.className = "chart";
+      host.appendChild(bp);
+      drawDaily(bp, DAYS, "p");
+    }
+    paintDailyStats(DAYS, tag);
+    paintDailyTable(DAYS);
+  }
+}
+
+/* ================= 取数 ================= */
+function fillMonths(months) {
+  var sel = $("monthSel");
+  var html = '<option value="">历史月份</option>';
+  months.forEach(function (m) {
+    html += '<option value="' + m + '">' + m.substr(0, 4) + " 年 " +
+      m.substr(4, 2) + " 月</option>";
+  });
+  sel.innerHTML = html;
+  var want = (RANGE === "month" && MONTH) ? MONTH : "";
+  sel.value = want;
+  sel.className = "monthsel" + (want ? " on" : "");
+}
+
+function setChips() {
+  [].forEach.call($("rangeChips").querySelectorAll("button"), function (b) {
+    b.className = b.getAttribute("data-r") === RANGE ? "on" : "";
+  });
+}
+
+function load(probe) {
+  var b = $("btnRefresh");
+  b.disabled = true;
+  var q = "?range=" + RANGE;
+  if (RANGE === "month" && MONTH) q += "&m=" + MONTH;
+  if (probe) q += "&now=1";
+  return MR.api("/api/dht" + q).then(function (d) {
+    if (!d || !d.ok) {
+      $("updAt").textContent = (d && d.msg) || "读取失败";
+      return;
+    }
+    META = d;
+    MODE = d.mode || "rows";
+    ALL = (d.rows || []).map(function (line) {
+      var f = csvLine(line);
+      /* 第五列是气压：早期行没有，BMP280 读失败的那几组也没有，统一记 null */
+      var pv = f.length > 4 ? Number(f[4]) : NaN;
+      return { ts: Number(f[0]) || 0, at: f[1] || "",
+               t: Number(f[2]), h: Number(f[3]),
+               p: isNaN(pv) ? null : pv };
+    }).filter(function (p) {
+      return p.ts > 0 && !isNaN(p.t) && !isNaN(p.h);
+    }).sort(function (a, b) {
+      return a.ts - b.ts;
+    });
+    DAYS = d.days || [];
+    fillMonths(d.months || []);
+    setChips();
+
+    if (MODE === "rows" && ALL.length) {
+      $("updAt").textContent = "共 " + ALL.length + " 组 · 最新 " +
+        tlabel(ALL[ALL.length - 1].ts, true);
+    } else if (MODE === "days" && DAYS.length) {
+      $("updAt").textContent = rangeTag() + " · " + DAYS.length + " 天汇总";
+    } else if (META.err) {
+      $("updAt").textContent = "传感器" + META.err;
+    } else {
+      $("updAt").textContent = MODE === "days" ? "暂无每日汇总" : "暂无数据点";
+    }
+    render();
+  }).catch(function () {
+    $("updAt").textContent = "接口无响应";
+    $("tbl").innerHTML = '<div class="empty muted small">接口无响应，点刷新重试</div>';
+  }).then(function () {
+    b.disabled = false;
+  });
+}
+
+$("rangeChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  var r = t.getAttribute("data-r");
+  if (!r) return;
+  RANGE = r;
+  MONTH = "";
+  $("monthSel").value = "";
+  $("monthSel").className = "monthsel";
+  setChips();
+  $("updAt").textContent = "加载中…";
+  load();
+});
+
+$("monthSel").addEventListener("change", function () {
+  var v = this.value;
+  if (!v) return;
+  RANGE = "month";
+  MONTH = v;
+  setChips();
+  $("updAt").textContent = "加载中…";
+  load();
+});
+
+$("btnRefresh").addEventListener("click", function () {
+  $("updAt").textContent = "读取中…";
+  load(true);          // 手动刷新也给一次现读，否则看到的还是十分钟前的值
+});
+
+/* 导出 CSV：菜单链接每次打开按当前范围重算；点击后走浏览器下载（板端响应带
+   Content-Disposition: attachment，页面不跳走）。 */
+function exportUrl(key) {
+  if (key === "daily") return "/api/dht/export?what=daily";
+  if (key === "hourly") return "/api/dht/export?what=hourly";
+  if (key === "all") return "/api/dht/export?what=detail&range=all";
+  var q = "/api/dht/export?what=detail&range=" + RANGE;
+  if (RANGE === "month" && MONTH) q += "&m=" + MONTH;
+  return q;
+}
+
+function setExportMenu() {
+  $("expView").innerHTML = "明细 · " + esc(rangeTag()) +
+    "<small>当前范围</small>";
+}
+
+function closeMenus() {
+  $("helpPop").classList.remove("on");
+  $("btnHelp").classList.remove("on");
+  $("expMenu").classList.remove("on");
+  $("btnExport").classList.remove("on");
+  $("btnExport").setAttribute("aria-expanded", "false");
+}
+
+$("btnExport").addEventListener("click", function (e) {
+  e.stopPropagation();
+  var on = !$("expMenu").classList.contains("on");
+  closeMenus();
+  if (on) {
+    setExportMenu();
+    $("expMenu").classList.add("on");
+    this.classList.add("on");
+    this.setAttribute("aria-expanded", "true");
+  }
+});
+
+$("expMenu").addEventListener("click", function (e) {
+  var el = e.target;
+  while (el && el !== this && el.tagName !== "A") el = el.parentNode;
+  if (!el || el.tagName !== "A") return;
+  e.preventDefault();
+  e.stopPropagation();
+  var url = exportUrl(el.getAttribute("data-e"));
+  closeMenus();
+  location.href = url;
+});
+
+/* 问号气泡：点击切换，点页面其他位置收起。触屏没有 hover，不做纯 CSS 悬停 */
+$("btnHelp").addEventListener("click", function (e) {
+  e.stopPropagation();
+  var on = !$("helpPop").classList.contains("on");
+  closeMenus();
+  if (on) {
+    $("helpPop").classList.add("on");
+    this.classList.add("on");
+  }
+});
+document.addEventListener("click", closeMenus);
+
+/* 表格按天折叠：点组头展开/收起那一天。事件挂在容器上做代理——每次刷新都会
+   重建整张表，逐个绑定会丢。 */
+function toggleDay(hd) {
+  var k = hd.getAttribute("data-k");
+  var body = hd.nextSibling;
+  if (!body) return;
+  OPEN[k] = !OPEN[k];
+  body.style.display = OPEN[k] ? "" : "none";
+  hd.setAttribute("aria-expanded", OPEN[k] ? "true" : "false");
+  hd.querySelector(".dc").textContent = OPEN[k] ? "▾" : "▸";
+}
+
+/* 每日表展开：点一行拉该日整点（首次按需请求，之后走缓存） */
+function toggleHourRow(row) {
+  var d = row.getAttribute("data-d");
+  var body = $("tbl").querySelector('.dbody[data-b="' + d + '"]');
+  if (!body) return;
+  OPENH[d] = !OPENH[d];
+  body.style.display = OPENH[d] ? "" : "none";
+  row.setAttribute("aria-expanded", OPENH[d] ? "true" : "false");
+  var dc = row.querySelector(".dc");
+  if (dc) dc.textContent = OPENH[d] ? "▾" : "▸";
+  if (OPENH[d] && HOURS[d] === undefined) {
+    HOURS[d] = "load";
+    body.innerHTML = hoursHtml(d);
+    MR.api("/api/dht?range=hours&d=" + d).then(function (r) {
+      HOURS[d] = (r && r.ok && r.hours) ? r.hours : null;
+    }).catch(function () {
+      HOURS[d] = null;
+    }).then(function () {
+      if (MODE === "days") paintDailyTable(DAYS);
+    });
+  }
+}
+
+function tblActivate(el) {
+  var cs = String(el.className || "");
+  if (cs.indexOf("dhd") >= 0) { toggleDay(el); return true; }
+  if (cs.split(" ").indexOf("dr") >= 0) { toggleHourRow(el); return true; }
+  return false;
+}
+
+$("tbl").addEventListener("click", function (e) {
+  var el = e.target;
+  while (el && el !== this) {
+    if (el.className && tblActivate(el)) return;
+    el = el.parentNode;
+  }
+});
+
+$("tbl").addEventListener("keydown", function (e) {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  var el = e.target;
+  if (el.nodeType === 1 && el.className && tblActivate(el)) {
+    e.preventDefault();
+  }
+});
+
+/* 带 #help 打开时直接展开说明，方便把「怎么接线」单独发给别人 */
+if (location.hash === "#help") {
+  $("helpPop").classList.add("on");
+  $("btnHelp").classList.add("on");
+}
+
+/* 首屏带 now=1：后台是 10 分钟一组，不现读的话打开页面看到的是上一组。
+   板子只是把这个请求记下来，由主循环升频后读（请求里换频会断连接），所以
+   首屏拿到的是旧值，2.5 秒后补拉一次才是现读结果。之后的轮询不带该标记，
+   不会反复碰单总线。 */
+load(true);
+setTimeout(function () {
+  if (!document.hidden) load();
+}, 2500);
+setInterval(function () {
+  if (!document.hidden) load();
+}, 60000);
+document.addEventListener("visibilitychange", function () {
+  if (!document.hidden) load();
+});
+</script>
+</body>
+</html>

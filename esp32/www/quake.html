@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script>try{var t=localStorage.getItem("mr.theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>地震 · ESP32 终端服务器</title>
+<link rel="icon" href="data:,">
+<style>
+/* ESP32 终端服务器 · 设计系统
+ * 与 miniweb 入口页一致：浅灰蓝底 + 白色卡片 + 蓝紫渐变头图 + 细描边。
+ * 深色为可选项，由顶栏按钮写入 data-theme="dark" 后生效。
+ */
+:root{
+  color-scheme:light;
+  --bg:#f4f6fa; --bg2:#ffffff; --bg3:#eef2f8; --line:#d8e0ee;
+  --fg:#1a2233; --fg2:#5f6b7f;
+  --acc:#2563eb; --acc2:#7c3aed;
+  --grad:linear-gradient(135deg,#2563eb,#7c3aed);
+  --ok:#16a34a; --err:#dc2626; --warm:#d97706; --cold:#0284c7;
+  --shadow:0 10px 26px rgba(23,53,110,.12);
+  --radius:16px;
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0f1216; --bg2:#161b22; --bg3:#1c232c; --line:#283141;
+  --fg:#e6edf3; --fg2:#8b98a9;
+  --acc:#3b82f6; --acc2:#8b5cf6;
+  --grad:linear-gradient(135deg,#3b82f6,#8b5cf6);
+  --ok:#3fb950; --err:#f85149; --warm:#ffb454; --cold:#58a6ff;
+  --shadow:0 10px 26px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;min-height:100%}
+body{
+  background:var(--bg);
+  color:var(--fg);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+:root[data-theme="dark"] body{
+  background:radial-gradient(1200px 600px at 50% -10%, #1b2430 0%, var(--bg) 60%);
+  background-attachment:fixed;
+}
+a{color:var(--acc);text-decoration:none}
+
+/* ---------- 顶栏 ---------- */
+.top{
+  position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;
+  padding:12px 16px;background:color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter:blur(10px);border-bottom:1px solid var(--line);
+}
+.top .back{
+  width:32px;height:32px;flex:0 0 32px;border-radius:9px;border:1px solid var(--line);
+  background:var(--bg2);color:var(--fg2);display:flex;align-items:center;justify-content:center;
+  font-size:16px;line-height:1;
+}
+.top .back:hover{color:var(--fg);border-color:var(--acc)}
+.top h1{font-size:16px;margin:0;font-weight:600;flex:1;letter-spacing:.3px;
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .st{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg2);flex:0 0 auto}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--fg2);flex:0 0 auto}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot.err{background:var(--err)}
+/* 心跳：每 15 秒刷一次 /api/health，点跟着呼吸一下，表示还在轮询 */
+.dot.beat{animation:beat 2s ease-in-out infinite}
+@keyframes beat{0%,100%{opacity:1}50%{opacity:.3}}
+@media (prefers-reduced-motion: reduce){.dot.beat{animation:none}}
+
+/* 板载指示灯心跳开关：波形图标，开时着色呼吸，关时灰暗 */
+.hbtn{
+  width:22px;height:22px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+  padding:0;margin-left:2px;border:0;border-radius:6px;background:none;
+  color:var(--fg2);opacity:.5;cursor:pointer;transition:color .2s,opacity .2s,background .2s;
+  -webkit-tap-highlight-color:transparent;
+}
+.hbtn:hover{opacity:1;background:var(--bg2)}
+.hbtn:focus-visible{outline:1px solid var(--acc);outline-offset:1px}
+.hbtn svg{display:block}
+.hbtn.on{color:var(--ok);opacity:1;filter:drop-shadow(0 0 3px var(--ok))}
+.hbtn.on svg{animation:beat 2s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.hbtn.on svg{animation:none}}
+
+/* ---------- 页签 ---------- */
+.nav{
+  display:flex;gap:6px;overflow-x:auto;padding:10px 16px;
+  border-bottom:1px solid var(--line);background:color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter:blur(10px);position:sticky;top:57px;z-index:19;
+}
+.nav a{
+  flex:0 0 auto;font-size:13px;color:var(--fg2);border:1px solid var(--line);
+  background:var(--bg2);border-radius:999px;padding:5px 13px;white-space:nowrap;
+}
+.nav a.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.nav a:hover{color:var(--fg)}
+/* 标题前的图标：与路由控制台首页同一套，<i> 只作容器（页签上不加图标） */
+.top h1 .hi{font-style:normal;font-size:15px;margin-right:6px}
+
+/* ---------- 容器 ---------- */
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 40px}
+.card{
+  background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px 18px;margin-bottom:12px;
+}
+.card>h2{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--fg2);letter-spacing:.5px}
+.card.flush{padding:6px 18px}
+.muted{color:var(--fg2)}
+.small{font-size:12px}
+.right{margin-left:auto}
+.btn{
+  background:var(--bg3);border:1px solid var(--line);color:var(--fg);
+  border-radius:9px;padding:7px 13px;font:inherit;font-size:13px;cursor:pointer;
+}
+.btn:hover{border-color:var(--acc);color:var(--acc)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.primary:hover{color:#fff;filter:brightness(1.08)}
+.btn.mini{padding:4px 10px;font-size:12px;border-radius:7px;text-decoration:none}
+.card>h2.hd{display:flex;align-items:center;gap:8px}
+.card>h2.hd .sp{flex:1}
+
+/* ---------- 页内工具条（更新时间 + 刷新按钮） ---------- */
+/* 原先只写在 weather.html 的内联样式里，行情页用了同一个 class
+   却拿不到样式，按钮就跑到左边去了。 */
+.pgtop{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.pgtop .upd{margin-left:auto;font-size:11.5px;color:var(--fg2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pgtop .btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px}
+.pgtop .btn .ic{display:inline-block;font-size:14px;line-height:1}
+
+/* ---------- 门户 ---------- */
+.hero{text-align:center;margin:10px 0 26px}
+.hero h1{margin:0 0 6px;font-size:24px;font-weight:600;letter-spacing:.5px}
+.hero .sub{color:var(--fg2);font-size:13.5px}
+.hero .badge{
+  display:inline-flex;align-items:center;gap:7px;margin-top:12px;
+  background:var(--bg3);border:1px solid var(--line);border-radius:999px;
+  padding:5px 14px;font-size:12.5px;color:var(--fg2);
+}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.tile{
+  display:flex;align-items:center;gap:14px;color:inherit;
+  background:linear-gradient(160deg,var(--bg2),var(--bg3));
+  border:1px solid var(--line);border-radius:var(--radius);
+  padding:18px;transition:.15s;position:relative;overflow:hidden;
+}
+.tile:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
+.tile:active{transform:translateY(0)}
+.tile .ico{
+  width:46px;height:46px;flex:0 0 46px;border-radius:12px;display:flex;
+  align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--line);
+  font-size:22px;line-height:1;
+}
+.tile b{display:block;font-size:15.5px;font-weight:600;margin-bottom:2px}
+.tile span{display:block;color:var(--fg2);font-size:12.5px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.tile .go{position:absolute;right:14px;color:var(--fg2);font-size:18px;opacity:.5}
+.tile:hover .go{color:var(--acc);opacity:1}
+
+/* ---------- 服务状态小格 ---------- */
+.sts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media (min-width:560px){.sts{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.st1{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:7px;row-gap:1px;
+  align-items:center;background:var(--bg3);border:1px solid var(--line);
+  border-radius:10px;padding:9px 11px;font-size:12.5px}
+.st1 .dot{grid-column:1;grid-row:1;width:8px;height:8px}
+.st1 b{grid-column:2;grid-row:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st1 small{grid-column:2;grid-row:2;font-size:11.5px;color:var(--fg2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 天气 ---------- */
+.now{text-align:center;padding:8px 0 4px}
+.now .loc{color:var(--fg2);font-size:14px;margin-bottom:4px}
+.now .big{display:flex;align-items:flex-end;justify-content:center;gap:14px;margin:6px 0}
+.now .temp{font:600 72px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:-2px}
+.now .temp .deg{font-size:.38em;font-style:normal;vertical-align:.72em;
+  margin-left:2px;letter-spacing:0;color:var(--fg2)}
+.now .txt{font-size:17px;color:var(--fg2);padding-bottom:9px}
+.now .feels{color:var(--fg2);font-size:13.5px;margin-top:2px}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:16px}
+.metric{background:var(--bg3);border-radius:11px;padding:9px 4px;text-align:center}
+.metric .k{font-size:11px;color:var(--fg2)}
+.metric .v{font-size:15px;font-weight:600;margin-top:2px}
+
+.aq{display:flex;align-items:center;gap:14px}
+.aq .tile-aqi{
+  min-width:64px;height:64px;border-radius:16px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;color:#fff;font-weight:700;line-height:1;
+  flex:0 0 64px;
+}
+.aq .tile-aqi b{font-size:24px;letter-spacing:-.5px}
+.aq .tile-aqi small{font-size:10px;font-weight:500;opacity:.9;margin-top:3px;letter-spacing:1px}
+.aq .info{flex:1;min-width:0}
+.aq .cat{font-size:15px;font-weight:600;margin-bottom:3px}
+.aq .adv{font-size:12px;color:var(--fg2);line-height:1.55}
+.aq-sub{font-size:11px;color:var(--fg2);margin:11px 0 6px}
+.poll{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:7px;margin-top:12px}
+.poll .p{background:var(--bg3);border-radius:9px;padding:8px 9px;text-align:center;
+  border-left:3px solid transparent}
+.poll .p .n{font-size:10.5px;color:var(--fg2);letter-spacing:.3px}
+.poll .p .v{font-size:14.5px;font-weight:600;margin:2px 0 1px}
+.poll .p .u{font-size:9.5px;color:var(--fg2)}
+
+.warn-bar{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--fg2)}
+.warn-bar .ok-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);
+  box-shadow:0 0 0 3px rgba(63,185,80,.16);flex:0 0 9px}
+.warn-item{background:var(--bg3);border-left:3px solid var(--err);border-radius:9px;
+  padding:10px 12px;margin-bottom:9px}
+.warn-item:last-child{margin-bottom:0}
+.warn-item .hd{display:flex;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap}
+.warn-item .lv{font-size:11px;font-weight:600;padding:1px 7px;border-radius:5px;color:#fff}
+.warn-item .ti{font-size:13.5px;font-weight:600}
+.warn-item .bd{font-size:12.5px;line-height:1.6;color:var(--fg)}
+.warn-item .mt{font-size:11px;color:var(--fg2);margin-top:6px}
+
+.hours{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
+.hour{flex:0 0 auto;width:58px;text-align:center;background:var(--bg3);
+  border-radius:11px;padding:9px 4px}
+.hour .h{font-size:11.5px;color:var(--fg2)}
+.hour .i{font-size:20px;margin:5px 0}
+.hour .t{font-size:13.5px;font-weight:600}
+.hour .p{font-size:10.5px;color:var(--cold);line-height:13px;min-height:26px}
+.hour .p b{display:block;font-weight:600;color:#58a6ff;height:13px}
+.hour .s{font-size:10.5px;color:var(--fg2);margin-top:2px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+
+.day{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.day:last-child{border-bottom:0}
+.day .d{width:56px;font-size:13.5px}
+.day .s{flex:1;font-size:13px;color:var(--fg2);min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.day .r{font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.day .r b{color:var(--warm);font-weight:600}
+.day .r i{color:var(--cold);font-style:normal}
+
+.idx{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}
+.idx .it{background:var(--bg3);border-radius:10px;padding:9px 11px;font-size:12px}
+.idx .it b{display:block;font-size:13px;margin-bottom:2px}
+.idx .it span{color:var(--fg2)}
+
+/* ---------- 状态 ---------- */
+.meters{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.meter .k{font-size:11px;color:var(--fg2)}
+.meter .v{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+.bar{height:5px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--acc2);border-radius:3px;transition:width .35s}
+.bar i.warn{background:var(--warm)}
+.bar i.crit{background:var(--err)}
+
+table.kv{width:100%;border-collapse:collapse;font-size:13px}
+table.kv td{padding:8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+table.kv td:first-child{color:var(--fg2);width:42%}
+table.kv tr:last-child td{border-bottom:0}
+table.kv .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+
+/* ---------- 流量 ---------- */
+.dev{display:flex;align-items:center;justify-content:space-between;
+  padding:10px 0;border-bottom:1px solid var(--line)}
+.dev:last-child{border-bottom:0}
+.dev .nm{font-size:13.5px;font-weight:500}
+.dev .ip{color:var(--fg2);font-size:11.5px}
+.dev .vals{text-align:right;white-space:nowrap;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.dev .dn{color:var(--ok)}
+.dev .up{color:var(--cold)}
+.rank{display:inline-block;width:20px;color:var(--fg2);font-size:12px}
+
+/* ---------- IPTV ---------- */
+.player{position:relative;background:#0b0e12;border-radius:12px;overflow:hidden;
+  aspect-ratio:16/9;border:1px solid var(--line)}
+video{width:100%;height:100%;display:block;background:#0b0e12}
+.ptip{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  color:#8b98a9;font-size:13px;text-align:center;padding:0 24px;pointer-events:none}
+.ph{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ph b{font-size:14px}
+.search{background:var(--bg3);border:1px solid var(--line);color:var(--fg);
+  border-radius:9px;padding:7px 11px;font:inherit;font-size:13px;width:46%}
+.search:focus{outline:none;border-color:var(--acc)}
+.grp{margin-top:14px}
+.grp h3{margin:0 0 4px;font-size:12px;color:var(--fg2);font-weight:600;letter-spacing:.5px}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 10px;border-radius:9px;font-size:14px;cursor:pointer}
+.ch:hover{background:var(--bg3)}
+.ch.playing{background:var(--bg3);box-shadow:inset 2px 0 0 var(--acc)}
+.ch .tag{font-size:11px;color:var(--fg2);white-space:nowrap}
+.ch .tag.live{color:var(--ok)}
+.ch .tag.live::before{content:"● ";font-size:9px;vertical-align:1px}
+.ch .tag.dead{color:var(--fg2)}
+
+/* ---------- 提示 ---------- */
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(14px);
+  background:#1f2937;border:1px solid var(--line);color:#e6edf3;padding:9px 18px;
+  border-radius:9px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:60}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{color:var(--fg2);font-size:12px;text-align:center;margin:18px 0 0;line-height:1.9}
+.foot code{background:var(--bg3);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:11.5px}
+.foot a{color:var(--fg2);text-decoration:none;border-bottom:1px dashed var(--line)}
+.foot a:hover{color:var(--acc);border-bottom-color:var(--acc)}
+
+@media (max-width:520px){
+  .wrap{padding:12px 12px 32px}
+  .nav{gap:4px;padding:9px 10px}
+  .nav a{padding:4px 9px;font-size:12px}
+  .now .temp{font-size:58px}
+  .meters{grid-template-columns:1fr 1fr;gap:10px}
+  .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid{grid-template-columns:1fr}
+}
+
+/* ---------- 信息流模块（新闻；视觉与首页 .tile 一致） ---------- */
+.feed{display:grid;gap:12px}
+.feed>.empty{grid-column:1/-1}
+.frow{min-width:0}
+.frow .fh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:4px;
+  margin-bottom:6px;font-size:12.5px;color:var(--fg);
+  font-variant-numeric:tabular-nums}
+.frow .fh .ft{font-weight:600}
+.frow .fh .ftag,.frow .fh .fbtn{flex:0 0 auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.chips button{font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer;
+  border:1px solid var(--line);background:var(--bg3);color:var(--fg2);font-family:inherit}
+.chips button.on{border-color:var(--acc);color:var(--acc);background:rgba(255,106,0,.12)}
+.chips .lbl{font-size:11.5px;color:var(--fg2);align-self:center;margin-right:2px}
+.empty{padding:20px 0;text-align:center}
+.fitem{min-width:0;background:linear-gradient(160deg,var(--bg2),var(--bg3));
+  border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.fitem .fb{font-size:13.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.fitem .fb b{font-weight:600;color:var(--fg)}
+.flv{font-size:10.5px;border-radius:5px;padding:1px 6px;flex:0 0 auto}
+.flv.A{background:rgba(230,60,60,.16);color:#e23c3c}
+.flv.B{background:rgba(240,160,40,.16);color:#d98a1a}
+.flv.C{background:var(--bg3);color:var(--fg2)}
+.ftag{font-size:11px;color:var(--fg2);border:1px solid var(--line);
+  border-radius:999px;padding:1px 7px}
+.fbtn{font-size:11px;border:1px solid var(--line);border-radius:999px;
+  padding:1px 7px;cursor:pointer;background:var(--bg2);color:var(--fg2);font-family:inherit}
+.fbtn.added{border-color:var(--ok);color:var(--ok)}
+
+</style>
+<style>
+  /* 地震卡片：左侧震级方块，右侧标题 / 深度 / 经纬度三行。与新闻信息流互不复用。 */
+  .qfeed{display:grid;gap:10px}
+  .qfeed>.empty{grid-column:1/-1}
+  /* 近 7 天柱状图：每天一根柱，柱高按当天 M3 以上条数占峰值的比例。
+     分档与配色按 USGS 地震图：M3 起每一档取该震级对应的颜色
+     （M3 #83d0da / M4 #7bc87f / M5 #f9f518 / M6 以上 #fa8a11），M3 以下不计入；
+     柱内自下而上按震级堆叠（M3 / M4 / M5 / M6 以上） */
+  .qchart{display:flex;align-items:flex-end;gap:6px;min-height:116px;margin-bottom:9px}
+  /* 三部分（数字、柱、日期）都以列中心对齐：柱子被 .qbtrack 居中，数字与日期也跟着居中，
+     否则数字会贴在列左边缘，与柱子和日期错开 */
+  .qb{flex:1;min-width:0;text-align:center}
+  .qbn{height:15px;line-height:15px;font-size:10.5px;color:var(--fg2);
+    text-align:center;font-variant-numeric:tabular-nums}
+  .qbtrack{height:80px;display:flex;align-items:flex-end;justify-content:center}
+  .qstack{width:100%;max-width:30px;display:flex;flex-direction:column;
+    overflow:hidden;border-radius:6px 6px 2px 2px}
+  .qstack>i{display:block;flex:1 1 0;min-height:0}
+  .qstack>i.s6{background:#fa8a11}
+  .qstack>i.s5{background:#f9f518}
+  .qstack>i.s4{background:#7bc87f}
+  .qstack>i.s3{background:#83d0da}
+  .qstack.zero{height:2px;background:var(--bg3);border:1px solid var(--line);border-radius:3px}
+  .qbd{margin-top:6px;font-size:10px;color:var(--fg2);white-space:nowrap;
+    text-align:center;font-variant-numeric:tabular-nums}
+  .qlegend{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:13px;
+    font-size:10.5px;color:var(--fg2)}
+  .qlegend span{display:inline-flex;align-items:center;gap:5px}
+  .qlegend i{width:8px;height:8px;border-radius:2px}
+  .qlegend i.s6{background:#fa8a11}
+  .qlegend i.s5{background:#f9f518}
+  .qlegend i.s4{background:#7bc87f}
+  .qlegend i.s3{background:#83d0da}
+  /* 四格统计等宽居中，数字落在同一基线上 */
+  .qsum{display:flex;margin-bottom:4px}
+  .qsum>div{flex:1;min-width:0;text-align:center}
+  .qsum .k{font-size:11.5px;color:var(--fg2)}
+  .qsum .v{font-size:15px;font-weight:600;margin-top:2px}
+  .qcard{display:flex;align-items:stretch;gap:12px;min-width:0;
+    background:linear-gradient(160deg,var(--bg2),var(--bg3));
+    border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+  .qmag{flex:0 0 54px;min-width:54px;border-radius:12px;color:#fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+  .qmag b{font-size:20px;letter-spacing:-.5px}
+  .qmag small{font-size:9px;font-weight:500;opacity:.9;margin-top:3px}
+  .qmag.m6{background:#c0392b}
+  .qmag.m5{background:#d98026}
+  .qmag.m4{background:#3f9e5e}
+  .qmag.m0{background:#2f8f9c}
+  .qmain{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+  .qhd{display:flex;align-items:baseline;gap:10px}
+  .qtitle{flex:1;min-width:0;font-size:14.5px;font-weight:600;line-height:1.4;
+    overflow-wrap:break-word}
+  .qtime{flex:0 0 auto;font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums}
+  .qmeta{margin-top:3px;font-size:12px;line-height:1.5;color:var(--fg2);
+    font-variant-numeric:tabular-nums;overflow-wrap:break-word}
+  @media (max-width:520px){
+    .qcard{gap:10px;padding:11px 12px}
+    .qmag{flex:0 0 48px;min-width:48px}
+    .qmag b{font-size:18px}
+  }
+  /* 回到顶部：滚过一屏后出现在右下角，避开 iOS 底部安全区 */
+  .totop{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+    width:42px;height:42px;padding:0;border-radius:50%;display:flex;
+    align-items:center;justify-content:center;background:var(--bg2);
+    border:1px solid var(--line);color:var(--fg2);cursor:pointer;
+    box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:40;
+    opacity:0;transform:translateY(10px);pointer-events:none;
+    transition:opacity .2s,transform .2s,color .2s,border-color .2s}
+  .totop.show{opacity:1;transform:none;pointer-events:auto}
+  .totop:hover{color:var(--acc);border-color:var(--acc)}
+  @media (prefers-reduced-motion: reduce){.totop{transition:none}}
+</style>
+</head>
+<body>
+
+<div id="topbar"></div>
+
+<div class="wrap">
+  <div class="pgtop">
+    <span class="upd" id="updAt">加载中…</span>
+    <button class="btn" id="btnRefresh"><span class="ic">↻</span>刷新</button>
+  </div>
+
+  <div class="chips" id="magChips">
+    <span class="lbl">筛选</span>
+    <button data-m="0" class="on">全部</button>
+    <button data-m="3">M3+</button>
+    <button data-m="4">M4+</button>
+    <button data-m="5">M5+</button>
+  </div>
+
+  <div id="list" class="qfeed"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+
+  <p class="foot">
+    数据来自中国地震台网速报，经路由器 <code>/cgi-bin/quake</code> 转发；板端只保留最新一份。
+  </p>
+</div>
+
+<!-- 按钮必须写在脚本之前：脚本在解析时立即取 #toTop，写在后面会取到 null -->
+<button class="totop" id="toTop" type="button" aria-label="回到顶部" title="回到顶部">
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+  </svg>
+</button>
+
+<script>
+/* ESP32 终端服务器 · 公共前端
+ * 各页面共用：取数、格式化、顶栏与页签、提示条
+ */
+"use strict";
+
+var MR = (function () {
+
+  /* 页签与标题前的图标，与路由器控制台首页的卡片图标同一套 */
+  var PAGES = [
+    { href: "/", title: "首页", icon: "🏠" },
+    { href: "/weather.html", title: "天气", icon: "🌤" },
+    { href: "/news.html", title: "新闻", icon: "📰" },
+    { href: "/quake.html", title: "地震", icon: "🌏" },
+    { href: "/radio.html", title: "电台", icon: "📻" },
+    { href: "/info.html", title: "本机", icon: "🖥" },
+    { href: "/iptv.html", title: "直播", icon: "▶️" }
+  ];
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function api(path) {
+    return fetch(path, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  /* 写接口：统一按 {"ok":0,"msg":...} 判失败，异常信息直接给用户看 */
+  function post(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok || !d.ok) throw new Error(d.msg || ("HTTP " + r.status));
+        return d;
+      });
+    });
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+    return (n / 1073741824).toFixed(2) + " GB";
+  }
+
+  function fmtDur(sec) {
+    sec = Number(sec) || 0;
+    var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+    if (d) return d + " 天 " + h + " 小时";
+    if (h) return h + " 小时 " + m + " 分";
+    if (sec < 60) return Math.round(sec) + " 秒";
+    return m + " 分钟";
+  }
+
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function hhmm(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+  function mmdd(s) { return s ? s.substr(5, 5) : "--"; }
+
+  function currentPage() {
+    var p = location.pathname;
+    if (p === "" || p === "/" || p === "/index.html") return "/";
+    return p.replace(/^\/+/, "/");
+  }
+
+  /* 板载指示灯心跳开关。图标画在 IP 右侧，点一下切一次，状态存板上配置。
+     显示与否取决于 /api/health 的 led_hw：没有可控指示灯的设备不出现按钮。 */
+  var LED_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l2.5-7 5 14 2.5-7h8"/></svg>';
+
+  function setLedBtn(on, hw) {
+    var b = $("hLed");
+    if (!b) return;
+    b.style.display = hw ? "" : "none";
+    b.className = "hbtn" + (on ? " on" : "");
+    b.setAttribute("data-on", on ? "1" : "0");
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.title = on ? "板载心跳：开（点击关闭）" : "板载心跳：关（点击开启）";
+  }
+
+  function toggleLed() {
+    var b = $("hLed");
+    if (!b || b.getAttribute("data-busy") === "1") return;
+    var want = b.getAttribute("data-on") === "1" ? 0 : 1;
+    b.setAttribute("data-busy", "1");
+    post("/api/led", { on: want }).then(function (r) {
+      b.removeAttribute("data-busy");
+      setLedBtn(r.on ? 1 : 0, 1);
+      toast(r.on ? "板载心跳已开启" : "板载心跳已关闭", 1600);
+    }).catch(function (e) {
+      b.removeAttribute("data-busy");
+      toast(e && e.message ? e.message : "切换失败");
+    });
+  }
+
+  /* 深浅色切换。空值表示跟随系统，选中后写入 localStorage 锁定。
+     图标画的是“点一下会切到的模式”：现在亮色给月亮，现在暗色给太阳。 */
+  var THEME_KEY = "mr.theme";
+  var SUN_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/>' +
+    '<path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>' +
+    '<path d="M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  var MOON_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+
+  function themePref() {
+    try { return localStorage.getItem(THEME_KEY) || ""; } catch (e) { return ""; }
+  }
+
+  /* 判定顺序：DOM 上的 data-theme（构建时注入的引导脚本已按 localStorage 打过）
+     → localStorage → 默认浅色。默认值取浅色，与 miniweb 入口页保持同一套观感；
+     不再跟随系统配色，否则系统处于深色的设备打开子页面会跳成另一套颜色。
+     少了第一项，手动锁定后图标会画错方向。 */
+  function themeNow() {
+    var d = document.documentElement.getAttribute("data-theme");
+    if (d === "light" || d === "dark") return d;
+    var t = themePref();
+    if (t === "light" || t === "dark") return t;
+    return "light";
+  }
+
+  function paintThemeBtn() {
+    var b = $("hTheme");
+    if (!b) return;
+    var light = themeNow() === "light";
+    b.innerHTML = light ? MOON_SVG : SUN_SVG;
+    b.title = light ? "切换到深色" : "切换到浅色";
+    b.setAttribute("aria-label", b.title);
+  }
+
+  function toggleTheme() {
+    var next = themeNow() === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+    paintThemeBtn();
+  }
+
+  /* 默认浅色，不再监听系统配色变化：图标只随手动切换变化 */
+
+  /* 顶栏 + 页签。title 为空时不显示返回键。
+     挂载完就自动开始心跳：以前要求每页自己调 healthTick()，漏掉一页
+     右上角就永远停在初始文案「连接中…」。 */
+  function mountTop(title) {
+    var cur = currentPage();
+    var nav = PAGES.map(function (p) {
+      var on = p.href === cur ? " on" : "";
+      return '<a class="' + on.trim() + '" href="' + p.href + '">' + p.title + "</a>";
+    }).join("");
+
+    var icon = "";
+    for (var i = 0; i < PAGES.length; i++) {
+      if (PAGES[i].href === cur) { icon = PAGES[i].icon || ""; break; }
+    }
+
+    var back = cur === "/" ? "" :
+      '<a class="back" href="/" title="返回首页">‹</a>';
+
+    var html =
+      '<div class="top">' + back +
+      "<h1>" + (icon ? '<i class="hi">' + icon + "</i>" : "") + esc(title) + "</h1>" +
+      '<div class="st"><span class="dot" id="hDot"></span><span id="hIp">连接中…</span>' +
+      '<button class="hbtn" id="hLed" type="button" data-on="0" ' +
+      'aria-pressed="false" title="板载心跳">' + LED_SVG + "</button>" +
+      '<button class="hbtn" id="hTheme" type="button" title="切换深浅色"></button></div>' +
+      "</div>" +
+      '<div class="nav">' + nav + "</div>";
+
+    var host = document.getElementById("topbar");
+    if (host) {
+      host.innerHTML = html;
+      var lb = $("hLed");
+      if (lb) lb.onclick = toggleLed;
+      var tb = $("hTheme");
+      if (tb) tb.onclick = toggleTheme;
+      paintThemeBtn();
+      startBeat();
+    }
+  }
+
+  var tickBusy = null, tickAt = 0, tickTimer = 0;
+
+  /* 心跳：取一次 /api/health，把 IP 与状态点刷到顶栏。
+     重复调用复用同一次请求，多页共用一个 15 秒定时器。 */
+  function healthTick() {
+    /* 页面在后台就不再问：这个请求每 15 秒一次，比空闲降频阈值（20 秒）还密，
+       会让设备一直停在满频。回到前台时补一次。 */
+    if (document.hidden) return Promise.resolve(MR.device);
+    if (tickBusy) return tickBusy;
+    if (MR.device && Date.now() - tickAt < 800) return Promise.resolve(MR.device);
+    tickBusy = api("/api/health").then(function (h) {
+      var dot = $("hDot"), ip = $("hIp");
+      if (dot) dot.className = "dot beat " + (h.router_ok ? "on" : "err");
+      if (ip) {
+        ip.textContent = h.ip;
+        ip.title = (h.router_ok ? "路由器可达" : "路由器不可达") + " · RSSI " + h.rssi +
+          " · 运行 " + fmtDur(h.up) + " · 空闲内存 " + fmtBytes(h.mem_free);
+      }
+      setLedBtn(h.led_on ? 1 : 0, h.led_hw ? 1 : 0);
+      MR.device = h;
+      return h;
+    }).catch(function () {
+      var dot = $("hDot"), ip = $("hIp");
+      if (dot) dot.className = "dot beat err";
+      // 掉了也别把 IP 抹成占位文案，留着最后已知的地址更有用
+      if (ip) {
+        ip.textContent = MR.device ? MR.device.ip : "离线";
+        ip.title = "设备无响应";
+      }
+      return null;
+    }).then(function (r) {
+      tickBusy = null;
+      tickAt = Date.now();
+      return r;
+    });
+    return tickBusy;
+  }
+
+  function startBeat() {
+    if (tickTimer) return;
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) healthTick();   // 切回前台立即补一次，别等下一个 15 秒
+    });
+    healthTick();
+    tickTimer = setInterval(healthTick, 15000);
+  }
+
+  var toastTimer = 0;
+  function toast(msg, ms) {
+    var el = document.getElementById("toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "toast";
+      el.className = "toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.className = "toast on";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = "toast"; }, ms || 2600);
+  }
+
+  function empty(msg) { return '<span class="muted small">' + esc(msg) + "</span>"; }
+
+  return {
+    $: $, esc: esc, api: api, post: post, fmtBytes: fmtBytes, fmtDur: fmtDur,
+    hhmm: hhmm, mmdd: mmdd, mountTop: mountTop, healthTick: healthTick,
+    startBeat: startBeat,
+    toast: toast, empty: empty, PAGES: PAGES, device: null
+  };
+})();
+
+</script>
+<script>
+"use strict";
+MR.mountTop("地震");
+var $ = MR.$, esc = MR.esc;
+
+var ALL = [], MIN = 0;
+
+function csvLine(s) {
+  var out = [], cur = "", q = false, i, c;
+  for (i = 0; i < s.length; i++) {
+    c = s.charAt(i);
+    if (q) {
+      if (c === '"') {
+        if (s.charAt(i + 1) === '"') { cur += '"'; i++; }
+        else q = false;
+      } else cur += c;
+    } else if (c === '"') {
+      q = true;
+    } else if (c === ",") {
+      out.push(cur); cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+function magCls(m) {
+  if (m >= 6) return "m6";
+  if (m >= 5) return "m5";
+  if (m >= 4) return "m4";
+  return "m0";
+}
+
+/* 上游给的是带符号十进制：北纬 / 东经为正，南纬 / 西经为负。
+   转成 34.23°N, 88.14°E，一眼能看出在哪个半球。 */
+function hemi(v, pos, neg) {
+  var n = Number(v);
+  if (isNaN(n)) return "—";
+  return Math.abs(n).toFixed(2) + "°" + (n < 0 ? neg : pos);
+}
+function coord(lat, lon) {
+  if (String(lat) === "" || String(lon) === "") return "";
+  return "经纬度：" + hemi(lat, "N", "S") + ", " + hemi(lon, "E", "W");
+}
+
+/* 卡片空间有限：2026-11-09 12:00:00 → 11-09 12:00 */
+function tshort(s) {
+  var m = /^\d{4}-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s || "");
+  return m ? m[1] + "-" + m[2] + " " + m[3] + ":" + m[4] : (s || "");
+}
+
+/* 近 7 天柱状图与震级分档。统计口径来自板上的日文件，与当前所选范围一致。
+   分档按 USGS：M3 / M4 / M5 / M6 各一个震级区间，M3 以下不计入柱高与数字
+   （USGS 的 M2.5 源里低震级占多数，混进来会把有感的震动压平）。
+   后端给的是累计档（≥3 / ≥4 / ≥5 / ≥6），相邻相减得到互斥区间。 */
+
+function render() {
+  var items = ALL.filter(function (x) { return x.mag >= MIN; });
+  if (!items.length) {
+    $("list").innerHTML = '<div class="empty muted small">' +
+      (ALL.length ? "没有达到该震级的地震"
+                  : "暂无数据，稍后自动刷新") + "</div>";
+    return;
+  }
+  $("list").innerHTML = items.map(function (x) {
+    var co = coord(x.lat, x.lon);
+    return '<div class="qcard">' +
+      '<div class="qmag ' + magCls(x.mag) + '"><b>' +
+      (x.mag ? x.mag.toFixed(1) : "—") + "</b><small>震级</small></div>" +
+      '<div class="qmain">' +
+        '<div class="qhd"><span class="qtitle">' + esc(x.place || "位置未知") + "</span>" +
+        (x.time ? '<span class="qtime">' + esc(tshort(x.time)) + "</span>" : "") + "</div>" +
+        '<div class="qmeta">深度：' + esc(x.depth || "—") + " km</div>" +
+        (co ? '<div class="qmeta">' + esc(co) + "</div>" : "") +
+      "</div></div>";
+  }).join("");
+}
+
+function load(force) {
+  var b = $("btnRefresh");
+  b.disabled = true;
+  var q = [];
+  if (force) q.push("force=1");
+  return MR.api("/api/quake" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
+    if (!d || d.code !== 200) {
+      $("updAt").textContent = (d && d.msg) || "准备中…";
+      setTimeout(function () { load(true); }, 4000);
+      return;
+    }
+    /* 板端原样落盘，直接吃上游 data 数组 */
+    ALL = (d.data || []).map(function (q) {
+      return {
+        key: q.addtime, mag: Number(q.leve) || 0, time: q.addtime || "",
+        place: q.weizhi || "", depth: q.shendu || "",
+        lat: q.weidu || "", lon: q.jingdu || ""
+      };
+    }).sort(function (a, b) { return a.time < b.time ? 1 : -1; });
+
+    $("updAt").textContent = ALL.length
+      ? "最近 " + (ALL[0].time || "").replace(/^\d{4}-/, "")
+      : "暂无数据";
+    render();
+  }).catch(function () {
+    $("updAt").textContent = "读取失败";
+    $("list").innerHTML = '<div class="empty muted small">接口无响应，点刷新重试</div>';
+  }).then(function () { b.disabled = false; });
+}
+
+
+
+$("magChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  MIN = Number(t.getAttribute("data-m")) || 0;
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+$("btnRefresh").addEventListener("click", function () {
+  $("updAt").textContent = "取数中…";
+  load(true).then(function () {
+    /* 板端把取数交给主循环：这次响应多半还是旧条目，隔几秒再读一遍，
+       把刚落盘的新行取回来，免得点一次看不出变化 */
+    setTimeout(function () { load(false); }, 3000);
+  });
+});
+
+load(false);
+/* 板端按 poll.quake_tick_ms（默认 3 小时）定时补采，这里只重读本地 CSV，
+   不再额外打一次上游 */
+setInterval(function () { load(false); }, 10800000);
+
+/* 回到顶部：超过一屏才出现，避免与首屏内容抢位置。
+   按钮写在脚本之前，正常路径直接取到；万一被挪到脚本之后，等 DOM 就绪再挂，
+   否则这里拿到 null，整段静默失效（手机上就是「按钮一直不出现」）。 */
+(function () {
+  function setup(b) {
+    var shown = false;
+    function upd() {
+      var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+      var need = y > (window.innerHeight || 600);
+      if (need === shown) return;
+      shown = need;
+      if (need) b.classList.add("show");
+      else b.classList.remove("show");
+    }
+    window.addEventListener("scroll", upd, { passive: true });
+    window.addEventListener("resize", upd, { passive: true });
+    b.addEventListener("click", function () {
+      try { window.scrollTo({ top: 0, behavior: "smooth" }); }
+      catch (e) { window.scrollTo(0, 0); }
+      // 个别环境忽略 behavior:smooth，1 秒后仍在下方就直接跳回，
+      // 并顺手复算一次，免得回到顶部后按钮还挂着
+      setTimeout(function () {
+        var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+        if (y > 40) window.scrollTo(0, 0);
+        upd();
+      }, 900);
+    });
+    upd();
+  }
+  var b = $("toTop");
+  if (b) setup(b);
+  else document.addEventListener("DOMContentLoaded", function () {
+    var e = $("toTop");
+    if (e) setup(e);
+  });
+})();
+</script>
+</body>
+</html>

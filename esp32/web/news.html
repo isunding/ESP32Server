@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>新闻 · ESP32 终端服务器</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css?v=20261108b">
+<style>
+.morewrap{text-align:center;padding:16px 0 6px}
+.morewrap .btn{padding:9px 24px}
+/* 回到顶部：滚过一屏后出现在右下角，避开 iOS 底部安全区 */
+.totop{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+  width:42px;height:42px;padding:0;border-radius:50%;display:flex;
+  align-items:center;justify-content:center;background:var(--bg2);
+  border:1px solid var(--line);color:var(--fg2);cursor:pointer;
+  box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:40;
+  opacity:0;transform:translateY(10px);pointer-events:none;
+  transition:opacity .2s,transform .2s,color .2s,border-color .2s}
+.totop.show{opacity:1;transform:none;pointer-events:auto}
+.totop:hover{color:var(--acc);border-color:var(--acc)}
+@media (prefers-reduced-motion: reduce){.totop{transition:none}}
+</style>
+</head>
+<body>
+
+<div id="topbar"></div>
+
+<div class="wrap">
+  <div class="pgtop">
+    <span class="upd" id="updAt">加载中…</span>
+    <button class="btn" id="btnRefresh"><span class="ic">↻</span>刷新</button>
+  </div>
+
+  <div class="chips" id="lvChips">
+    <span class="lbl">等级</span>
+    <button data-lv="" class="on">全部</button>
+    <button data-lv="A">重要 A</button>
+    <button data-lv="B">一般 B</button>
+    <button data-lv="C">普通 C</button>
+  </div>
+  <div class="chips" id="subChips"><span class="lbl">主题</span></div>
+
+  <div id="list" class="feed"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+
+  <div class="morewrap" id="moreWrap" style="display:none"><span class="muted small" id="moreTip">继续上滑加载更早的</span></div>
+
+  <p class="foot">
+    数据经路由器 <code>/cgi-bin/news</code> 转发的新闻电报。
+    板端只保留最新一页，不做按天累积；点刷新才向上游取数。
+  </p>
+</div>
+
+<!-- 按钮必须写在脚本之前：脚本在解析时立即取 #toTop，写在后面会取到 null -->
+<button class="totop" id="toTop" type="button" aria-label="回到顶部" title="回到顶部">
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+  </svg>
+</button>
+
+<script src="/ui.js?v=20261108b"></script>
+<script>
+"use strict";
+MR.mountTop("新闻");
+
+var $ = MR.$, esc = MR.esc;
+var ALL = [];            // [{key,ctime,lv,subj,stk,title,text,subjects[]}]
+var LV = "", SUB = "";
+var WATCH = {};          // 已在自选的代码：{ "sh600519": true }
+
+/* 先转义再插标签：电报正文习惯用【小标题】开头，把括号内的字加粗。
+   只认成对的全角括号，跨不过「】」就不会误吞后面的正文。 */
+function boldBracket(s) {
+  return esc(String(s || "")).replace(/【([^】]*)】/g, "【<b>$1</b>】");
+}
+
+/* CSV 行拆字段：字段可能用双引号包裹，里面的逗号不算分隔符 */
+function csvLine(s) {
+  var out = [], cur = "", q = false, i, c;
+  for (i = 0; i < s.length; i++) {
+    c = s.charAt(i);
+    if (q) {
+      if (c === '"') {
+        if (s.charAt(i + 1) === '"') { cur += '"'; i++; }
+        else q = false;
+      } else cur += c;
+    } else if (c === '"') {
+      q = true;
+    } else if (c === ",") {
+      out.push(cur); cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+function hhmm(ts) {
+  var d = new Date(ts * 1000);
+  return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+    pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+
+/* 猜交易所前缀：6→sh，0/3→sz，4/8→bj */
+function mkt(code) {
+  var c = String(code || "");
+  if (/^6/.test(c)) return "sh" + c;
+  if (/^[03]/.test(c)) return "sz" + c;
+  if (/^[48]/.test(c)) return "bj" + c;
+  return c;
+}
+
+function render() {
+  var items = ALL.filter(function (x) {
+    if (LV && x.lv !== LV) return false;
+    if (SUB && x.subjects.indexOf(SUB) < 0) return false;
+    return true;
+  });
+  if (!items.length) {
+    $("list").innerHTML = '<div class="empty muted small">' +
+      (ALL.length ? "没有符合筛选条件的电报" : "暂无数据，稍后自动刷新") + "</div>";
+    return;
+  }
+  $("list").innerHTML = items.map(function (x) {
+    var stk = "";
+    if (x.stk) {
+      stk = x.stk.split(" ").filter(Boolean).map(function (s) {
+        /* 上游把交易所前缀和名称连写（sz300708聚灿光电），显示与入库都要去掉前缀 */
+        var raw = s.replace(/[^0-9]/g, "");
+        var name = s.replace(/[0-9]/g, "").replace(/^(sh|sz|bj)/i, "");
+        var code = mkt(raw), added = !!WATCH[code];
+        return '<button class="fbtn' + (added ? " added" : "") +
+          '" data-code="' + esc(code) + '" data-name="' + esc(name || raw) +
+          '" title="' +
+          (added ? "已在自选，点击移除" : "点击加入自选") + '">' +
+          esc(name || raw) + " " + esc(raw) + "</button>";
+      }).join("");
+    }
+    /* 主题标签与股票按钮都跟在时间、重要性后面，同一行排布。
+       有股票按钮时标签只放 2 个，否则放 3 个，多出来的收成 +N，
+       尽量让这一行不折行；真的放不下才换行，不会溢出。 */
+    var subs = x.subjects || [], cap = stk ? 2 : 3;
+    var tags = subs.slice(0, cap).map(function (s) {
+      return '<span class="ftag">' + esc(s) + "</span>";
+    }).join("");
+    if (subs.length > cap) {
+      tags += '<span class="ftag" title="' + esc(subs.join(" ")) + '">+' +
+        (subs.length - cap) + "</span>";
+    }
+    return '<div class="frow" data-k="' + esc(x.key) + '">' +
+      '<div class="fh"><span class="ft">' + hhmm(x.ctime) + "</span>" +
+      '<span class="flv ' + esc(x.lv || "C") + '">' + esc(x.lv || "C") + "</span>" +
+      tags + stk + "</div>" +
+      '<div class="fitem"><div class="fb">' +
+      boldBracket(x.text || x.title || "") + "</div></div></div>";
+  }).join("");
+}
+
+function subChips() {
+  var cnt = {}, i;
+  for (i = 0; i < ALL.length; i++) {
+    ALL[i].subjects.forEach(function (s) { cnt[s] = (cnt[s] || 0) + 1; });
+  }
+  var names = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; }).slice(0, 6);
+  $("subChips").innerHTML = '<span class="lbl">主题</span><button data-sub="" class="on">不限</button>' +
+    names.map(function (s) {
+      return '<button data-sub="' + esc(s) + '">' + esc(s) + "</button>";
+    }).join("");
+}
+
+var LIMIT = 30, MORE = 0, BUSY = false;
+
+function pageUrl(before, force) {
+  var p = ["limit=" + LIMIT];
+  if (before) p.push("before=" + before);
+  if (force) p.push("force=1");        // 只有点「刷新」才真的去上游取数
+  return "/api/news?" + p.join("&");
+}
+
+function parseRows(rows) {
+  return (rows || []).map(function (line) {
+    var f = csvLine(line);
+    return {
+      key: f[0], ctime: Number(f[1]) || 0, lv: f[2] || "C",
+      subjects: String(f[3] || "").split(" ").filter(Boolean),
+      stk: f[4] || "", title: f[5] || "", text: f[6] || f[5] || ""
+    };
+  });
+}
+
+function paint() {
+  $("moreWrap").style.display = (MORE || BUSY) ? "" : "none";
+  $("moreTip").textContent = BUSY ? "加载中…" : "继续上滑加载更早的";
+  $("updAt").textContent = (ALL.length ? "最新 " + hhmm(ALL[0].ctime) : "—") +
+    " · 已载 " + ALL.length + " 条";
+}
+
+/* 首屏 / 整页重载。force 为假时只读板上 CSV，不打扰上游 */
+function load(force) {
+  var b = $("btnRefresh");
+  if (BUSY) return Promise.resolve();
+  BUSY = true;
+  b.disabled = true;
+  return MR.api(pageUrl(0, force)).then(function (d) {
+    if (!d || d.errno !== 0) {
+      $("updAt").textContent = (d && d.msg) || "准备中…";
+      setTimeout(function () { load(false); }, 4000);
+      return;
+    }
+    /* 板端只做原样落盘，这里直接吃上游结构（data.roll_data），
+       不再走 CSV 行 —— 老板子内存小，解析留在浏览器做。 */
+    ALL = (((d.data || {}).roll_data) || []).map(function (n) {
+      var sub = (n.subjects || []).map(function (x) {
+        return x.subject_name || "";
+      }).filter(Boolean);
+      var stk = (n.stock_list || []).map(function (x) {
+        return (x.StockID || x.stock_id || "") + (x.name || "");
+      });
+      return {
+        key: String(n.id), ctime: Number(n.ctime) || 0, lv: n.level || "C",
+        subjects: sub, stk: stk.join(" "),
+        title: n.title || n.brief || "",
+        text: n.content || n.brief || n.title || ""
+      };
+    }).sort(function (a, b) { return b.ctime - a.ctime; });
+    MORE = 0;
+    subChips();
+    render();
+    paint();
+    loadWatch();                 // 标出哪些股票已在自选
+    
+  }).catch(function () {
+    $("updAt").textContent = "读取失败";
+    $("list").innerHTML = '<div class="empty muted small">接口无响应，点刷新重试</div>';
+  }).then(function () {
+    BUSY = false;
+    b.disabled = false;
+  });
+}
+
+/* 追加一页更早的，游标取当前最老一条的时间；到底自动触发，不用点按钮 */
+function loadMore() {
+  if (BUSY || !MORE || !ALL.length) return Promise.resolve();
+  BUSY = true;
+  paint();
+  var before = ALL[ALL.length - 1].ctime;
+  var beforeLen = ALL.length;
+  return MR.api(pageUrl(before, false)).then(function (d) {
+    if (d.ok) {
+      var have = {};
+      ALL.forEach(function (x) { have[x.key] = 1; });
+      parseRows(d.rows).forEach(function (x) {
+        if (!have[x.key]) { have[x.key] = 1; ALL.push(x); }
+      });
+      ALL.sort(function (a, b) { return b.ctime - a.ctime; });
+      MORE = d.more ? 1 : 0;
+      /* 一页全是重复行说明上游没有更早的了，停住，避免空转 */
+      if (ALL.length === beforeLen) MORE = 0;
+      subChips();
+      render();
+      loadWatch();
+    }
+  }).catch(function () {
+    MR.toast("加载失败，请重试");
+    MORE = 0;
+  }).then(function () {
+    BUSY = false;
+    paint();
+    setTimeout(maybeMore, 80);    // 视口没填满就接着取，直到填满或到底
+  });
+}
+
+/* 距底部不足 240px 就加载下一段 */
+function maybeMore() {
+  if (!MORE || BUSY) return;
+  var vh = window.innerHeight || 0;
+  var y = window.scrollY || 0;
+  var h = (document.body && document.body.scrollHeight) || 0;
+  if (!vh || y + vh >= h - 240) loadMore();
+}
+
+/* 交互：等级 / 主题 / 展开 / 加自选 */
+$("lvChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  LV = t.getAttribute("data-lv") || "";
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+$("subChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  SUB = t.getAttribute("data-sub") || "";
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+/* 同一支股票可能出现在多条电报里，状态要一起改 */
+function syncBtn(b, added) {
+  b.className = added ? "fbtn added" : "fbtn";
+  b.title = added ? "已在自选，点击移除" : "点击加入自选";
+}
+function markStock(code, added) {
+  [].forEach.call(document.querySelectorAll(".fbtn"), function (b) {
+    if (b.getAttribute("data-code") === code) syncBtn(b, added);
+  });
+}
+
+/* 只查代码清单，不触发行情请求。行情页那边增删后，新闻页刷新也能跟上 */
+function loadWatch() {
+  return MR.api("/api/watch?a=codes").then(function (d) {
+    WATCH = {};
+    var codes = d.codes || [];
+    for (var i = 0; i < codes.length; i++) WATCH[codes[i]] = 1;
+    [].forEach.call(document.querySelectorAll(".fbtn"), function (b) {
+      syncBtn(b, !!WATCH[b.getAttribute("data-code")]);
+    });
+  }).catch(function () { /* 标注拿不到也不影响看新闻 */ });
+}
+
+$("list").addEventListener("click", function (e) {
+  var btn = e.target.closest ? e.target.closest(".fbtn") : null;
+  if (btn) {
+    e.stopPropagation();
+    var code = btn.getAttribute("data-code");
+    var added = !!WATCH[code];       // 已在自选 → 这次是删除
+    btn.disabled = true;
+    fetch("/api/watch", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: added ? "del" : "add", code: code,
+                             name: btn.getAttribute("data-name") || "" })
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      btn.disabled = false;
+      if (!r.ok) { MR.toast(r.msg || "操作失败"); return; }
+      if (r.codes) {                 // 以固件返回的完整清单为准
+        WATCH = {};
+        for (var i = 0; i < r.codes.length; i++) WATCH[r.codes[i]] = 1;
+      } else if (added) delete WATCH[code];
+      else WATCH[code] = 1;
+      markStock(code, !added);
+      MR.toast(added ? "已从自选移除 " + code : "已加入自选 " + code);
+    }).catch(function () {
+      btn.disabled = false;
+      MR.toast("请求失败，请重试");
+    });
+    return;
+  }
+});
+
+$("btnRefresh").addEventListener("click", function () {
+  $("updAt").textContent = "取数中…";
+  load(true);
+});
+
+window.addEventListener("scroll", maybeMore, { passive: true });
+
+/* 下拉手势：只重读板上缓存，不触发上游取数 */
+var pullY = 0, pulling = false;
+window.addEventListener("touchstart", function (e) {
+  pulling = window.scrollY <= 0 && e.touches.length === 1;
+  if (pulling) pullY = e.touches[0].clientY;
+}, { passive: true });
+window.addEventListener("touchend", function (e) {
+  if (!pulling) return;
+  pulling = false;
+  var y = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientY : pullY;
+  if (y - pullY >= 60 && window.scrollY <= 0) {
+    MR.toast("读取板上缓存", 900);
+    load(false);
+  }
+}, { passive: true });
+
+load(false);
+setInterval(function () {
+  if (window.scrollY > 200) return;     // 正在往下翻页时不打断
+  load(false);                          // 定时也只读缓存
+}, 300000);
+
+/* 回到顶部：超过一屏才出现，避免与首屏内容抢位置。
+   按钮写在脚本之前，正常路径直接取到；万一被挪到脚本之后，等 DOM 就绪再挂，
+   否则这里拿到 null，整段静默失效（手机上就是「按钮一直不出现」）。 */
+(function () {
+  function setup(b) {
+    var shown = false;
+    function upd() {
+      var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+      var need = y > (window.innerHeight || 600);
+      if (need === shown) return;
+      shown = need;
+      if (need) b.classList.add("show");
+      else b.classList.remove("show");
+    }
+    window.addEventListener("scroll", upd, { passive: true });
+    window.addEventListener("resize", upd, { passive: true });
+    b.addEventListener("click", function () {
+      try { window.scrollTo({ top: 0, behavior: "smooth" }); }
+      catch (e) { window.scrollTo(0, 0); }
+      // 个别环境忽略 behavior:smooth，1 秒后仍在下方就直接跳回，
+      // 并顺手复算一次，免得回到顶部后按钮还挂着
+      setTimeout(function () {
+        var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+        if (y > 40) window.scrollTo(0, 0);
+        upd();
+      }, 900);
+    });
+    upd();
+  }
+  var b = $("toTop");
+  if (b) setup(b);
+  else document.addEventListener("DOMContentLoaded", function () {
+    var e = $("toTop");
+    if (e) setup(e);
+  });
+})();
+</script>
+</body>
+</html>

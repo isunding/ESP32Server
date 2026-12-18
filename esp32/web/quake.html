@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>地震 · ESP32 终端服务器</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css?v=20261108b">
+<style>
+  /* 地震卡片：左侧震级方块，右侧标题 / 深度 / 经纬度三行。与新闻信息流互不复用。 */
+  .qfeed{display:grid;gap:10px}
+  .qfeed>.empty{grid-column:1/-1}
+  /* 近 7 天柱状图：每天一根柱，柱高按当天 M3 以上条数占峰值的比例。
+     分档与配色按 USGS 地震图：M3 起每一档取该震级对应的颜色
+     （M3 #83d0da / M4 #7bc87f / M5 #f9f518 / M6 以上 #fa8a11），M3 以下不计入；
+     柱内自下而上按震级堆叠（M3 / M4 / M5 / M6 以上） */
+  .qchart{display:flex;align-items:flex-end;gap:6px;min-height:116px;margin-bottom:9px}
+  /* 三部分（数字、柱、日期）都以列中心对齐：柱子被 .qbtrack 居中，数字与日期也跟着居中，
+     否则数字会贴在列左边缘，与柱子和日期错开 */
+  .qb{flex:1;min-width:0;text-align:center}
+  .qbn{height:15px;line-height:15px;font-size:10.5px;color:var(--fg2);
+    text-align:center;font-variant-numeric:tabular-nums}
+  .qbtrack{height:80px;display:flex;align-items:flex-end;justify-content:center}
+  .qstack{width:100%;max-width:30px;display:flex;flex-direction:column;
+    overflow:hidden;border-radius:6px 6px 2px 2px}
+  .qstack>i{display:block;flex:1 1 0;min-height:0}
+  .qstack>i.s6{background:#fa8a11}
+  .qstack>i.s5{background:#f9f518}
+  .qstack>i.s4{background:#7bc87f}
+  .qstack>i.s3{background:#83d0da}
+  .qstack.zero{height:2px;background:var(--bg3);border:1px solid var(--line);border-radius:3px}
+  .qbd{margin-top:6px;font-size:10px;color:var(--fg2);white-space:nowrap;
+    text-align:center;font-variant-numeric:tabular-nums}
+  .qlegend{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:13px;
+    font-size:10.5px;color:var(--fg2)}
+  .qlegend span{display:inline-flex;align-items:center;gap:5px}
+  .qlegend i{width:8px;height:8px;border-radius:2px}
+  .qlegend i.s6{background:#fa8a11}
+  .qlegend i.s5{background:#f9f518}
+  .qlegend i.s4{background:#7bc87f}
+  .qlegend i.s3{background:#83d0da}
+  /* 四格统计等宽居中，数字落在同一基线上 */
+  .qsum{display:flex;margin-bottom:4px}
+  .qsum>div{flex:1;min-width:0;text-align:center}
+  .qsum .k{font-size:11.5px;color:var(--fg2)}
+  .qsum .v{font-size:15px;font-weight:600;margin-top:2px}
+  .qcard{display:flex;align-items:stretch;gap:12px;min-width:0;
+    background:linear-gradient(160deg,var(--bg2),var(--bg3));
+    border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+  .qmag{flex:0 0 54px;min-width:54px;border-radius:12px;color:#fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+  .qmag b{font-size:20px;letter-spacing:-.5px}
+  .qmag small{font-size:9px;font-weight:500;opacity:.9;margin-top:3px}
+  .qmag.m6{background:#c0392b}
+  .qmag.m5{background:#d98026}
+  .qmag.m4{background:#3f9e5e}
+  .qmag.m0{background:#2f8f9c}
+  .qmain{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+  .qhd{display:flex;align-items:baseline;gap:10px}
+  .qtitle{flex:1;min-width:0;font-size:14.5px;font-weight:600;line-height:1.4;
+    overflow-wrap:break-word}
+  .qtime{flex:0 0 auto;font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums}
+  .qmeta{margin-top:3px;font-size:12px;line-height:1.5;color:var(--fg2);
+    font-variant-numeric:tabular-nums;overflow-wrap:break-word}
+  @media (max-width:520px){
+    .qcard{gap:10px;padding:11px 12px}
+    .qmag{flex:0 0 48px;min-width:48px}
+    .qmag b{font-size:18px}
+  }
+  /* 回到顶部：滚过一屏后出现在右下角，避开 iOS 底部安全区 */
+  .totop{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+    width:42px;height:42px;padding:0;border-radius:50%;display:flex;
+    align-items:center;justify-content:center;background:var(--bg2);
+    border:1px solid var(--line);color:var(--fg2);cursor:pointer;
+    box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:40;
+    opacity:0;transform:translateY(10px);pointer-events:none;
+    transition:opacity .2s,transform .2s,color .2s,border-color .2s}
+  .totop.show{opacity:1;transform:none;pointer-events:auto}
+  .totop:hover{color:var(--acc);border-color:var(--acc)}
+  @media (prefers-reduced-motion: reduce){.totop{transition:none}}
+</style>
+</head>
+<body>
+
+<div id="topbar"></div>
+
+<div class="wrap">
+  <div class="pgtop">
+    <span class="upd" id="updAt">加载中…</span>
+    <button class="btn" id="btnRefresh"><span class="ic">↻</span>刷新</button>
+  </div>
+
+  <div class="chips" id="magChips">
+    <span class="lbl">筛选</span>
+    <button data-m="0" class="on">全部</button>
+    <button data-m="3">M3+</button>
+    <button data-m="4">M4+</button>
+    <button data-m="5">M5+</button>
+  </div>
+
+  <div id="list" class="qfeed"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+
+  <p class="foot">
+    数据来自中国地震台网速报，经路由器 <code>/cgi-bin/quake</code> 转发；板端只保留最新一份。
+  </p>
+</div>
+
+<!-- 按钮必须写在脚本之前：脚本在解析时立即取 #toTop，写在后面会取到 null -->
+<button class="totop" id="toTop" type="button" aria-label="回到顶部" title="回到顶部">
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+  </svg>
+</button>
+
+<script src="/ui.js?v=20261108b"></script>
+<script>
+"use strict";
+MR.mountTop("地震");
+var $ = MR.$, esc = MR.esc;
+
+var ALL = [], MIN = 0;
+
+function csvLine(s) {
+  var out = [], cur = "", q = false, i, c;
+  for (i = 0; i < s.length; i++) {
+    c = s.charAt(i);
+    if (q) {
+      if (c === '"') {
+        if (s.charAt(i + 1) === '"') { cur += '"'; i++; }
+        else q = false;
+      } else cur += c;
+    } else if (c === '"') {
+      q = true;
+    } else if (c === ",") {
+      out.push(cur); cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+function magCls(m) {
+  if (m >= 6) return "m6";
+  if (m >= 5) return "m5";
+  if (m >= 4) return "m4";
+  return "m0";
+}
+
+/* 上游给的是带符号十进制：北纬 / 东经为正，南纬 / 西经为负。
+   转成 34.23°N, 88.14°E，一眼能看出在哪个半球。 */
+function hemi(v, pos, neg) {
+  var n = Number(v);
+  if (isNaN(n)) return "—";
+  return Math.abs(n).toFixed(2) + "°" + (n < 0 ? neg : pos);
+}
+function coord(lat, lon) {
+  if (String(lat) === "" || String(lon) === "") return "";
+  return "经纬度：" + hemi(lat, "N", "S") + ", " + hemi(lon, "E", "W");
+}
+
+/* 卡片空间有限：2026-11-09 12:00:00 → 11-09 12:00 */
+function tshort(s) {
+  var m = /^\d{4}-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s || "");
+  return m ? m[1] + "-" + m[2] + " " + m[3] + ":" + m[4] : (s || "");
+}
+
+/* 近 7 天柱状图与震级分档。统计口径来自板上的日文件，与当前所选范围一致。
+   分档按 USGS：M3 / M4 / M5 / M6 各一个震级区间，M3 以下不计入柱高与数字
+   （USGS 的 M2.5 源里低震级占多数，混进来会把有感的震动压平）。
+   后端给的是累计档（≥3 / ≥4 / ≥5 / ≥6），相邻相减得到互斥区间。 */
+
+function render() {
+  var items = ALL.filter(function (x) { return x.mag >= MIN; });
+  if (!items.length) {
+    $("list").innerHTML = '<div class="empty muted small">' +
+      (ALL.length ? "没有达到该震级的地震"
+                  : "暂无数据，稍后自动刷新") + "</div>";
+    return;
+  }
+  $("list").innerHTML = items.map(function (x) {
+    var co = coord(x.lat, x.lon);
+    return '<div class="qcard">' +
+      '<div class="qmag ' + magCls(x.mag) + '"><b>' +
+      (x.mag ? x.mag.toFixed(1) : "—") + "</b><small>震级</small></div>" +
+      '<div class="qmain">' +
+        '<div class="qhd"><span class="qtitle">' + esc(x.place || "位置未知") + "</span>" +
+        (x.time ? '<span class="qtime">' + esc(tshort(x.time)) + "</span>" : "") + "</div>" +
+        '<div class="qmeta">深度：' + esc(x.depth || "—") + " km</div>" +
+        (co ? '<div class="qmeta">' + esc(co) + "</div>" : "") +
+      "</div></div>";
+  }).join("");
+}
+
+function load(force) {
+  var b = $("btnRefresh");
+  b.disabled = true;
+  var q = [];
+  if (force) q.push("force=1");
+  return MR.api("/api/quake" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
+    if (!d || d.code !== 200) {
+      $("updAt").textContent = (d && d.msg) || "准备中…";
+      setTimeout(function () { load(true); }, 4000);
+      return;
+    }
+    /* 板端原样落盘，直接吃上游 data 数组 */
+    ALL = (d.data || []).map(function (q) {
+      return {
+        key: q.addtime, mag: Number(q.leve) || 0, time: q.addtime || "",
+        place: q.weizhi || "", depth: q.shendu || "",
+        lat: q.weidu || "", lon: q.jingdu || ""
+      };
+    }).sort(function (a, b) { return a.time < b.time ? 1 : -1; });
+
+    $("updAt").textContent = ALL.length
+      ? "最近 " + (ALL[0].time || "").replace(/^\d{4}-/, "")
+      : "暂无数据";
+    render();
+  }).catch(function () {
+    $("updAt").textContent = "读取失败";
+    $("list").innerHTML = '<div class="empty muted small">接口无响应，点刷新重试</div>';
+  }).then(function () { b.disabled = false; });
+}
+
+
+
+$("magChips").addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.tagName !== "BUTTON") return;
+  MIN = Number(t.getAttribute("data-m")) || 0;
+  [].forEach.call(this.querySelectorAll("button"), function (b) { b.className = ""; });
+  t.className = "on";
+  render();
+});
+
+$("btnRefresh").addEventListener("click", function () {
+  $("updAt").textContent = "取数中…";
+  load(true).then(function () {
+    /* 板端把取数交给主循环：这次响应多半还是旧条目，隔几秒再读一遍，
+       把刚落盘的新行取回来，免得点一次看不出变化 */
+    setTimeout(function () { load(false); }, 3000);
+  });
+});
+
+load(false);
+/* 板端按 poll.quake_tick_ms（默认 3 小时）定时补采，这里只重读本地 CSV，
+   不再额外打一次上游 */
+setInterval(function () { load(false); }, 10800000);
+
+/* 回到顶部：超过一屏才出现，避免与首屏内容抢位置。
+   按钮写在脚本之前，正常路径直接取到；万一被挪到脚本之后，等 DOM 就绪再挂，
+   否则这里拿到 null，整段静默失效（手机上就是「按钮一直不出现」）。 */
+(function () {
+  function setup(b) {
+    var shown = false;
+    function upd() {
+      var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+      var need = y > (window.innerHeight || 600);
+      if (need === shown) return;
+      shown = need;
+      if (need) b.classList.add("show");
+      else b.classList.remove("show");
+    }
+    window.addEventListener("scroll", upd, { passive: true });
+    window.addEventListener("resize", upd, { passive: true });
+    b.addEventListener("click", function () {
+      try { window.scrollTo({ top: 0, behavior: "smooth" }); }
+      catch (e) { window.scrollTo(0, 0); }
+      // 个别环境忽略 behavior:smooth，1 秒后仍在下方就直接跳回，
+      // 并顺手复算一次，免得回到顶部后按钮还挂着
+      setTimeout(function () {
+        var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+        if (y > 40) window.scrollTo(0, 0);
+        upd();
+      }, 900);
+    });
+    upd();
+  }
+  var b = $("toTop");
+  if (b) setup(b);
+  else document.addEventListener("DOMContentLoaded", function () {
+    var e = $("toTop");
+    if (e) setup(e);
+  });
+})();
+</script>
+</body>
+</html>

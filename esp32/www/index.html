@@ -385,14 +385,6 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
     .wxnow .wxgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
 
-  /* API 状态：固定一行横排，窄屏改为横向滚动而不换行 */
-  .apibar{display:flex;gap:8px;overflow-x:auto;padding:1px 0 3px}
-  .api1{flex:1 1 0;min-width:96px;background:var(--bg2);border:1px solid var(--line);
-    border-radius:10px;padding:8px 10px}
-  .api1 .p{font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;color:var(--fg);
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .api1 .s{display:flex;align-items:center;gap:5px;margin-top:5px;
-    font-size:10.5px;color:var(--fg2);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -409,16 +401,6 @@ video{width:100%;height:100%;display:block;background:#0b0e12}
   <a class="wxnow" href="/weather.html" id="wxnow" style="display:none"></a>
 
   <div class="grid" id="tiles"></div>
-
-  <section style="margin-top:26px">
-    <h2 style="font-size:13px;font-weight:600;color:var(--fg2);letter-spacing:1px;margin:0 0 10px">服务状态</h2>
-    <div class="sts" id="svc"></div>
-  </section>
-
-  <section style="margin-top:22px">
-    <h2 style="font-size:13px;font-weight:600;color:var(--fg2);letter-spacing:1px;margin:0 0 10px">API 状态</h2>
-    <div class="apibar" id="apibar"></div>
-  </section>
 
   <p class="foot">
     设备 <code id="fIp">—</code> · 运行 <code id="fUp">—</code> · 空闲内存 <code id="fMem">—</code><br>
@@ -438,9 +420,10 @@ var MR = (function () {
   var PAGES = [
     { href: "/", title: "首页", icon: "🏠" },
     { href: "/weather.html", title: "天气", icon: "🌤" },
+    { href: "/news.html", title: "新闻", icon: "📰" },
+    { href: "/quake.html", title: "地震", icon: "🌏" },
     { href: "/radio.html", title: "电台", icon: "📻" },
     { href: "/info.html", title: "本机", icon: "🖥" },
-    { href: "/ntp.html", title: "校时", icon: "🕒" },
     { href: "/iptv.html", title: "直播", icon: "▶️" }
   ];
 
@@ -699,22 +682,24 @@ var ICONS = {
   market: "💹",
   iptv: "▶️",
   radio: "📻",
-  info: "🖥",
-  ntp: "🕒"
+  news: "📰",
+  quake: "🌏",
+  info: "🖥"
 };
 
 /* 顺序按「功能相近、左右成对」排：网格是 2 列（760px 容器、minmax 240px），
    所以数组里每两个相邻项就是视觉上的一行：
      天气 · 直播   —— 每天要看的实时数据与视频
-     电台 · 本机   —— 音视频与设备信息
-     NTP           —— 时间校准（精简版不提供行情：没有实时行情数据源）
+     电台 · 新闻   —— 音频与快讯
+     地震 · 本机   —— 速报与设备信息
    手机单列时按同一顺序纵向排列，相邻的仍然是同一类。 */
 var TILES = [
   { key: "weather", href: "/weather.html", title: "天气", sub: "实况 · 24 小时 · 7 天 · 空气" },
   { key: "iptv", href: "/iptv.html", title: "IPTV 电视直播", sub: "频道列表 · 网页播放" },
   { key: "radio", href: "/radio.html", title: "电台", sub: "网络收音机 · 浏览器直连" },
+  { key: "news", href: "/news.html", title: "新闻电报", sub: "财经快讯 · 按等级筛选" },
+  { key: "quake", href: "/quake.html", title: "地震速报", sub: "国内近震 · 震级筛选" },
   { key: "info", href: "/info.html", title: "设备信息", sub: "固件 · 内存 · Flash · 文件" },
-  { key: "ntp", href: "/ntp.html", title: "NTP 校时", sub: "校时 · 上游 · 时区" },
 ];
 
 function renderTiles(subs) {
@@ -727,56 +712,9 @@ function renderTiles(subs) {
   }).join("");
 }
 
-function setSvc(id, ok, text, hint) {
-  var sub = [hint, text].filter(function (x) { return x !== "" && x != null; }).join(" · ");
-  return '<div class="st1"><span class="dot ' + (ok ? "on" : "err") + '"></span>' +
-    "<b>" + MR.esc(id) + "</b><small>" + MR.esc(sub) + "</small></div>";
-}
-
 renderTiles(null);
 
 var subs = {};
-var svcData = null;
-
-function renderSvc() {
-  var h = MR.device || {};
-  var s = (svcData && svcData.svc) || {};
-  var r2h = s.r2h || { ok: false, port: 5140, service: "—" };
-  var udp = s.udpxy || { ok: false, port: 12123, service: "—" };
-  MR.$("svc").innerHTML = [
-    setSvc("路由器", h.router_ok !== false, h.router_ok ? "可达" : "不可达",
-      h.router ? h.router.host : ""),
-    setSvc("rtp2httpd", r2h.ok, r2h.ok ? "运行中" : "未运行", ":" + r2h.port),
-    setSvc("udpxy", udp.ok, udp.ok ? "运行中" : "未运行", ":" + udp.port)
-  ].join("");
-}
-
-/* ---------- API 状态 ----------
-   状态由首屏那一次 /api/health 推导，不为每个接口单独发请求：
-   板子是单线程 HTTP 服务、可用连接有限，首页不因监控再开连接。
-   k 表示依赖面：web 为本机 HTTP 服务，router 为路由器 CGI。 */
-var APIS = [
-  { p: "/api/health", k: "web" },
-  { p: "/api/weather", k: "router" },
-  { p: "/api/channels", k: "router" },
-  { p: "/api/watch", k: "web" },
-  { p: "/api/info", k: "web" },
-  { p: "/api/ntp", k: "web" }
-];
-
-function renderApis() {
-  var h = MR.device || {};
-  var live = h.ok === 1 || h.ok === true;
-  var rok = h.router_ok !== false;
-  MR.$("apibar").innerHTML = APIS.map(function (a) {
-    var good = a.k === "router" ? rok : live;
-    var txt = a.k === "router" ? (good ? "路由器可达" : "路由器不可达")
-                               : (good ? "在线" : "离线");
-    return '<div class="api1"><div class="p">' + a.p + "</div>" +
-      '<div class="s"><span class="dot ' + (good ? "on" : "err") + '"></span>' +
-      MR.esc(txt) + "</div></div>";
-  }).join("");
-}
 
 /* ---------- 天气实况卡片 ---------- */
 function aqiColor(a) {
@@ -980,9 +918,6 @@ MR.api("/api/health").then(function (h) {
     tip.title = (h.router_ok ? "路由器可达" : "路由器不可达") + " · RSSI " + h.rssi +
       " · 运行 " + MR.fmtDur(h.up) + " · 空闲内存 " + MR.fmtBytes(h.mem_free);
   }
-  svcData = { svc: h.svc || {} };
-  renderSvc();
-  renderApis();
   return MR.api("/api/weather").catch(function () { return null; });
 }).then(function (wx) {
   /* 取不到就保持隐藏，不显示占位卡片 */
