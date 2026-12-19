@@ -35,11 +35,12 @@ jobs:
         run: |
           python - <<'PY'
           import json, pathlib
-          base = {"wifi", "router", "ntp", "poll", "led", "quote"}
+          base = {"wifi", "router", "poll", "led", "quote"}
+          only_s3 = {"ntp", "power"}
           for board in ("esp32", "esp32-s3"):
               p = pathlib.Path(board) / "config.example.json"
               data = json.loads(p.read_text(encoding="utf-8"))
-              required = set(base) | ({"power"} if board == "esp32-s3" else set())
+              required = set(base) | (only_s3 if board == "esp32-s3" else set())
               missing = required - set(data)
               if missing:
                   raise SystemExit("%s 缺少字段: %s" % (p, missing))
@@ -88,23 +89,27 @@ jobs:
       - name: 板级目录结构一致
         run: |
           # 两个板级目录的模块、页面、构建产物必须同名，防止只改一边。
-          # 例外：S3 版独享「新闻」「地震」「温湿度」三页与 env.py 驱动
-          # （旧板没有传感器，内存也只有 S3 扛得住），允许 S3 多出这几个文件，
+          # 例外：
+          #   S3 版独有：env.py、温湿度 / 行情 / NTP / 升级四页，以及 OTA 脚本
+          #     （旧板无传感器、无 OTA，行情与 NTP 页仅 S3 提供）
+          #   旧板独有：miniweb.py（旧板网页入口）
           # 其余仍然必须一一对应。
           a=$(git ls-files esp32    | sed 's|^esp32/||'    | sort)
           b=$(git ls-files esp32-s3 | sed 's|^esp32-s3/||' | sort)
           missing=$(comm -23 <(echo "$a") <(echo "$b") || true)
           extra=$(comm -13 <(echo "$a") <(echo "$b") || true)
-          allowed='^web/(news|quake|dht)\.html$|^www/(news|quake|dht)\.html(\.gz)?$|^env\.py$'
+          allowed='^web/(dht|market|ntp|ota)\.html$|^www/(dht|market|ntp|ota)\.html(\.gz)?$|^env\.py$|^scripts/(ota|ota_menu|pack_ota|upgrade)\.py$'
+          allowed_a='^miniweb\.py$'
           # grep 无匹配会返回 1，配上 shell 的 -e 会让整个步骤直接失败
           bad=$(echo "$extra" | grep -vE "$allowed" | grep -v '^$' || true)
-          if [ -n "$missing" ] || [ -n "$bad" ]; then
-            echo "::error::两目录文件不一致（S3 只允许多出 news/quake 页面）"
-            if [ -n "$missing" ]; then echo "只在 esp32 有:"; echo "$missing"; fi
+          bad_a=$(echo "$missing" | grep -vE "$allowed_a" | grep -v '^$' || true)
+          if [ -n "$bad_a" ] || [ -n "$bad" ]; then
+            echo "::error::两目录文件不一致（只允许已登记的板级差异）"
+            if [ -n "$bad_a" ]; then echo "只在 esp32 有:"; echo "$bad_a"; fi
             if [ -n "$bad" ]; then echo "S3 多出未允许的文件:"; echo "$bad"; fi
             exit 1
           fi
-          echo "结构一致，S3 多出 $(echo "$extra" | grep -c . || true) 个允许的文件"
+          echo "结构一致，板级差异 $(echo "$extra $missing" | grep -c . || true) 个"
 
       - name: 敏感文件未入库
         run: |
