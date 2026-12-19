@@ -165,15 +165,16 @@ button.danger{color:var(--err);border-color:rgba(248,81,73,.5)}
   <div class="row"><label>系统时间</label><span class="v" id="sysNow">—</span></div>
   <div class="row"><label>已响应请求</label><span class="v" id="served">—</span></div>
   <div class="row"><label>最近请求</label><span class="v" id="lastCli">—</span></div>
-  <div class="row"><label>上次显式校时</label><span class="v" id="lastSync">—</span></div>
+  <div class="row"><label>上次校时</label><span class="v" id="lastSync">—</span></div>
   <div class="row"><label>时钟偏差</label><span class="v" id="curOff">—</span></div>
   <div class="row"><label>往返延迟</label><span class="v" id="curDly">—</span></div>
   <div class="row"><label>应答节点</label><span class="v" id="curPeer">—</span></div>
+  <div class="row"><label>尝试顺序</label><span class="v" id="curTried">—</span></div>
   <div class="row"><label>层级 / 测量时刻</label><span class="v" id="curMeta">—</span></div>
-  <p class="hint" style="margin:10px 0 0">「上次显式校时」引自原厂 ntpsetclock 的状态文件；常驻 ntpd 会持续微调时钟，实际偏差以下方测量值为准。</p>
+  <p class="hint" style="margin:10px 0 0">「上次校时」由定时任务按上游顺序探测并校准后写入；常驻 ntpd 会持续微调时钟，实际偏差以下方测量值为准。</p>
   <div class="btns">
     <button class="primary" id="btnSync">立即同步</button>
-    <span class="hint" style="margin:0">向当前上游查询一次，校准并记录偏差</span>
+    <span class="hint" style="margin:0">按上游顺序查询一次，首个有应答的即校准并记录</span>
   </div>
 </div>
 
@@ -185,7 +186,7 @@ button.danger{color:var(--err);border-color:rgba(248,81,73,.5)}
 <div class="card">
   <h2>上游时间源</h2>
   <div id="upList" class="uplist"></div>
-  <p class="hint" style="margin-top:8px">按顺序保存：首项为主用，其余为备选；ntpd 同时探测列表内节点，主用不可用时自动切换到备选。</p>
+  <p class="hint" style="margin-top:8px">按顺序保存：首项为主用，其余为备选；定时校时与立即同步都按此顺序逐个尝试，主用不可用时自动尝试下一项。</p>
   <div class="upadd">
     <input type="text" id="inUpAdd" placeholder="自定义上游（域名或 IP）">
     <button class="primary" type="button" onclick="addUp()">添加</button>
@@ -428,15 +429,26 @@ function render(){
     $('curOff').className = 'v ' + (Math.abs(of) <= 100 ? 'okc' : 'errc');
     $('curDly').textContent = p.delay_ms + ' ms';
     $('curPeer').textContent = p.peer || '—';
+    $('curTried').textContent = (p.tried && fmtTried(p.tried)) || p.peer || '—';
     $('curMeta').textContent = 'strat ' + p.strat + ' · ' + p.ts;
   } else {
     $('curOff').textContent = '—';
     $('curOff').className = 'v';
     $('curDly').textContent = '—';
     $('curPeer').textContent = '—';
+    $('curTried').textContent = '—';
     $('curMeta').textContent = '—';
   }
   renderHist(s.hist || []);
+}
+
+/* 尝试链：a:fail|b → a（失败）→ b */
+function fmtTried(s){
+  if (!s) return '';
+  return String(s).split('|').map(function(x){
+    var m = /^(.*):fail$/.exec(x);
+    return m ? m[1] + '（失败）' : x;
+  }).join(' → ');
 }
 
 function fmtAgo(s){
@@ -457,8 +469,9 @@ function renderHist(list){
     var ok = (r.ok == 1);
     var off = ok ? ((r.offset_ms > 0 ? '+' : '') + r.offset_ms + ' ms') : '失败';
     var tail = ok ? (' · 延迟 ' + r.delay_ms + ' ms') : '';
+    var chain = (r.tried && fmtTried(r.tried)) || r.peer || '—';
     return '<div class="hrow"><span class="t">' + r.ts + '</span>' +
-      '<span class="p">' + (r.peer || '—') + '</span>' +
+      '<span class="p" title="' + chain + '">' + chain + '</span>' +
       '<span class="m ' + (ok ? 'okc' : 'errc') + '">' + off + tail + '</span></div>';
   });
   box.innerHTML = rows.join('');

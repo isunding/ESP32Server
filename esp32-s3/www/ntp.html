@@ -1189,11 +1189,11 @@ function render(lag) {
   var S = D.sync || {};
   var last = S.last;
 
-  /* 对外 NTP 校时开关：关闭时不监听 123/udp，板子仍每日自我校准 */
+  /* 对外 NTP 校时开关：关闭时不监听 123/udp，板子仍每小时自我校准 */
   var on = !!L.running;
   MR.$("stateRow").innerHTML = '<span class="dot ' + (on ? "on" : "") + '"></span>' +
     (on ? "对外 NTP 校时运行中：局域网 123/udp 可对时" :
-      "NTP 校时已关闭：不对外授时，板子仍每日自我校准");
+      "NTP 校时已关闭：不对外授时，板子仍每小时自我校准");
   MR.$("btnSrvOn").className = "btn" + (on ? "" : " primary");
 
   MR.$("listen").textContent = on ? (L.ip + ":123/udp（本机）") : ":123 未监听";
@@ -1212,10 +1212,14 @@ function render(lag) {
       ? '<span class="tag tagok">成功</span>'
       : '<span class="tag tagerr">失败</span>';
     var offTxt = last.first ? "首次同步（校准）" : fmtOffset(last.offset);
+    var lt = (last.tried && last.tried.length) ? last.tried : [];
+    var lchain = lt.join(" → ");
     MR.$("lastBox").innerHTML =
       '<div class="nrow"><span class="k">结果</span><span class="v plain">' + st + "</span></div>" +
       '<div class="nrow"><span class="k">时间</span><span class="v">' + MR.esc(last.time || "—") + "</span></div>" +
       '<div class="nrow"><span class="k">上游</span><span class="v">' + MR.esc(last.host || (last.err || "—")) + "</span></div>" +
+      (lt.length > 1 ? '<div class="nrow"><span class="k">尝试顺序</span>'
+        + '<span class="v" title="' + MR.esc(lchain) + '">' + MR.esc(lchain) + "</span></div>" : "") +
       '<div class="nrow"><span class="k">往返延迟</span><span class="v">' +
         (last.delay === null || last.delay === undefined ? "—" : last.delay + " ms") + "</span></div>" +
       '<div class="nrow"><span class="k">时钟偏差</span><span class="v">' + MR.esc(offTxt) + "</span></div>";
@@ -1228,9 +1232,12 @@ function render(lag) {
       ? (h.delay === null || h.delay === undefined ? "" : h.delay + "ms") +
         (h.first || h.offset === null || h.offset === undefined ? "" : " · " + fmtOffset(h.offset))
       : "失败";
+    /* 历史行显示尝试链：多项时能看出先试了主用、无应答后才切到备用 */
+    var chain = (h.tried && h.tried.length)
+      ? h.tried.join(" → ") : (h.host || h.err || "—");
     return '<div class="hrow"><span class="dot ' + dot + '"></span>' +
       '<span class="t">' + MR.esc((h.time || "—").substr(5)) + "</span>" +
-      '<span class="h">' + MR.esc(h.host || h.err || "—") + "</span>" +
+      '<span class="h" title="' + MR.esc(chain) + '">' + MR.esc(chain) + "</span>" +
       '<span class="m">' + MR.esc(m) + "</span></div>";
   }).join("");
 
