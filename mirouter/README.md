@@ -42,7 +42,7 @@
 | `weather` | `a=data`、`a=flush`、`sethost=` 等 | 实时天气与空气质量，缓存 3 小时 |
 | `weatherhist` | `a=history` | 近 7 天历史天气，缓存 12 小时 |
 | `iptv` | 透传至 `/data/iptv/iptv cgi` | 频道库查询、扫描任务、配置读写 |
-| `ntpctl` | `a=status`、`a=sync` | 校时状态、时钟偏差与往返延迟；`a=sync` 向上游查询一次并记录结果 |
+| `ntpctl` | `a=status`、`a=sync`、`a=auto` | 校时状态、时钟偏差与往返延迟；`a=sync` 立即按上游顺序探测并记录；`a=auto` 供定时任务调用，校准后写入状态文件与记录 |
 | `svcstat` | `port=<端口>` | 探测本机服务端口，供页面判断在线状态 |
 | `sysstat` | `a=stat`、`a=dhcp`、`a=arp` | CPU、内存、负载、温度、流量、租约、ARP |
 | `memctl` | `a=analyze`、`a=clean` | 内存构成分析与释放可回收页 |
