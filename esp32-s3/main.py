@@ -153,7 +153,7 @@ DEFAULT_CFG = {
     "ntp": {
         "upstream": ["ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org"],
         "sync_ms": 1800000,   # 30 分钟同步一次
-        "serve": 1,           # 对外 NTP 授时：0 关闭 123/udp 服务，本机仍每日自我校准
+        "serve": 1,           # 对外 NTP 授时：0 关闭 123/udp 服务，本机仍每小时自我校准
         "tz": 8,              # 时区整点小时数（兼容字段，读取以 tz_min 为准）
         "tz_min": 480,        # 时区分钟数，+480 = 北京时间
     },
@@ -1718,7 +1718,7 @@ class App:
 
         if act == "srv":
             # 对外 NTP 校时开关：关闭后不再监听 123/udp、不回应局域网请求，
-            # 配置落盘重启后保持；板子自身的校准不停，只是改为每天一次。
+            # 配置落盘重启后保持；板子自身的校准不停，间隔改为每小时一次。
             v = val != "off"
             if v:
                 if not ntpsrv.start(123):
@@ -1734,7 +1734,7 @@ class App:
                 return httpsrv.json_resp({"ok": 0, "msg": "写入失败: %s" % e}, 500)
             if v:
                 return httpsrv.json_resp({"ok": 1, "msg": "NTP 校时已开启：对局域网提供 123/udp 授时"})
-            return httpsrv.json_resp({"ok": 1, "msg": "NTP 校时已关闭：不对外授时，板子仍每日自我校准"})
+            return httpsrv.json_resp({"ok": 1, "msg": "NTP 校时已关闭：不对外授时，板子仍每小时自我校准"})
 
         if act == "upstream":
             hosts = [h.strip() for h in val.replace(" ", ",").split(",")]
@@ -3568,7 +3568,7 @@ class App:
             if self.ntp_serve:
                 ntp_ms = self.cfg["ntp"].get("sync_ms", 1800000)
             else:
-                ntp_ms = 86400000       # 对外授时关闭：本机仍每天校准一次
+                ntp_ms = 3600000        # 对外授时关闭：本机仍每小时校准一次
             if (self.ntp_sync_now or self.t_ntp == 0
                     or time.ticks_diff(now, self.t_ntp) >= ntp_ms):
                 self.ntp_sync_now = 0

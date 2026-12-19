@@ -151,6 +151,8 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
         res["host"] = IP_ALIAS.get(host, host)
         res["delay"] = rtt
         res["time"] = ntpsrv.now_local_str()
+        # 前面候选失败时写入的 err 不能带进成功结果
+        res.pop("err", None)
         if had and old_sec is not None:
             # 两次锚点之间「本应经过」的毫秒 vs 实际差值 = 真实漂移
             expect = old_sec * 1000 + old_ms + time.ticks_diff(ticks, old_ticks)
@@ -158,9 +160,14 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
 
     dns_broken = False
     t_start = time.ticks_ms()
+    # 每个候选都要轮得到：等待预算至少覆盖「候选数 × 单项超时」。
+    # 原固定 8 秒预算在主用、备用各超时一次后就会跳过其余备选。
+    # DNS 全挂由 dns_broken 提前结束，不走满预算。
+    budget = timeout * 1000 * len(hosts)
+    if budget < 8000:
+        budget = 8000
     for h in hosts:
-        # 别让「IP 全挂」时的多个域名 DNS 挨个超时叠加成几十秒
-        if time.ticks_diff(time.ticks_ms(), t_start) > 8000:
+        if time.ticks_diff(time.ticks_ms(), t_start) > budget:
             res["err"] = res.get("err") or "budget"
             break
         res["tried"].append(h)
@@ -191,7 +198,8 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
     last = res
     history.append({"time": res["time"], "ok": res["ok"], "host": res["host"],
                     "delay": res["delay"], "offset": res["offset"],
-                    "first": res["first"], "err": res.get("err")})
+                    "first": res["first"], "err": res.get("err"),
+                    "tried": list(res["tried"])})
     while len(history) > MAX_HIST:
         history.pop(0)
 

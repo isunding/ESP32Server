@@ -37,10 +37,10 @@ to_cron() {
 apply_cron() {
   iv="$1"
   CRON=/etc/crontabs/root
-  grep -v 'ntpsetclock' "$CRON" > /tmp/.cr 2>/dev/null || true
+  grep -v 'ntpsetclock' "$CRON" 2>/dev/null | grep -v 'ntpctl.*a=auto' > /tmp/.cr || true
   if [ "$iv" -gt 0 ]; then
     expr=$(to_cron "$iv")
-    echo "$expr /usr/sbin/ntpsetclock 60 log >/dev/null 2>&1" >> /tmp/.cr
+    echo "$expr QUERY_STRING='a=auto' /data/iptv/www/cgi-bin/ntpctl >/dev/null 2>&1" >> /tmp/.cr
   fi
   mv -f /tmp/.cr "$CRON"
   chmod 644 "$CRON"
@@ -53,18 +53,26 @@ upstream_list() {
   printf '%s' "$v"
 }
 
-# 123/udp 请求统计：独立链做计数与日志，末条 RETURN 不改变放行策略。
-# 链在 status 请求时按需重建，防火墙重载后会自动恢复。
+# 123/udp 请求统计：只统计 LAN 入站（br-lan），WAN 扫描与上游回包不计入。
+# 独立链做计数与日志，末条 RETURN 不改变放行策略；规则只保留一条。
 NTPIN=ntpin
 ensure_ntpin() {
-  if ! iptables -n -L "$NTPIN" >/dev/null 2>&1; then
+  if iptables -C INPUT -i br-lan -p udp -m udp --dport 123 -j "$NTPIN" >/dev/null 2>&1; then
+    return 0
+  fi
+  mkdir /tmp/.ntpin.lock 2>/dev/null || return 0
+  if ! iptables -C INPUT -i br-lan -p udp -m udp --dport 123 -j "$NTPIN" >/dev/null 2>&1; then
+    # 清掉旧版本留下的无接口限制规则与重复跳转，计数链本身也清空重建
+    while iptables -D INPUT -p udp -m udp --dport 123 -j "$NTPIN" 2>/dev/null; do :; done
+    while iptables -D INPUT -i br-lan -p udp -m udp --dport 123 -j "$NTPIN" 2>/dev/null; do :; done
+    iptables -F "$NTPIN" 2>/dev/null
     iptables -N "$NTPIN" 2>/dev/null
     iptables -A "$NTPIN" -m limit --limit 6/min -j LOG --log-prefix 'ntpin ' 2>/dev/null \
       || iptables -A "$NTPIN" -j LOG --log-prefix 'ntpin ' 2>/dev/null
     iptables -A "$NTPIN" -j RETURN 2>/dev/null
+    iptables -I INPUT -i br-lan -p udp -m udp --dport 123 -j "$NTPIN" 2>/dev/null
   fi
-  iptables -C INPUT -p udp --dport 123 -j "$NTPIN" 2>/dev/null \
-    || iptables -I INPUT -p udp --dport 123 -j "$NTPIN" 2>/dev/null
+  rmdir /tmp/.ntpin.lock 2>/dev/null
 }
 
 ntp_served() {
@@ -73,7 +81,7 @@ ntp_served() {
 
 # 输出 ip:port,距上次请求秒数；没有记录时返回空
 ntp_last_client() {
-  line=$(dmesg 2>/dev/null | grep 'ntpin IN=' | tail -1)
+  line=$(dmesg 2>/dev/null | grep 'ntpin IN=br-lan ' | tail -1)
   [ -z "$line" ] && return 1
   src=$(printf '%s\n' "$line" | sed -n 's/.*SRC=\([0-9.]*\).*/\1/p')
   spt=$(printf '%s\n' "$line" | sed -n 's/.*SPT=\([0-9]*\).*/\1/p')
@@ -88,14 +96,80 @@ ntp_last_client() {
   printf '%s:%s,%s' "$src" "${spt:-0}" "$ago"
 }
 
+# 第 7 列为尝试链：按顺序列出尝试过的上游，失败项带 :fail，用 | 分隔。
+# 旧记录只有 6 列，解析端把缺省的第 7 列当空串。
 probe_line() {
-  printf '%s,%s,%s,%s,%s,%s\n' "$1" "$2" "$3" "$4" "$5" "$6"
+  printf '%s,%s,%s,%s,%s,%s,%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
 }
 
 write_probe() {
-  probe_line "$1" "$2" "$3" "$4" "$5" "$6" > /tmp/ntp.probe
-  probe_line "$1" "$2" "$3" "$4" "$5" "$6" >> /tmp/ntp.hist
+  probe_line "$1" "$2" "$3" "$4" "$5" "$6" "$7" > /tmp/ntp.probe
+  probe_line "$1" "$2" "$3" "$4" "$5" "$6" "$7" >> /tmp/ntp.hist
   tail -10 /tmp/ntp.hist > /tmp/ntp.hist.t 2>/dev/null && mv -f /tmp/ntp.hist.t /tmp/ntp.hist
+}
+
+# 同一时刻只允许一次探测（定时任务与页面「立即同步」共用）
+sync_lock() {
+  if mkdir /tmp/.ntpsync.lock 2>/dev/null; then
+    echo $$ > /tmp/.ntpsync.lock/pid
+    return 0
+  fi
+  p=$(cat /tmp/.ntpsync.lock/pid 2>/dev/null)
+  if [ -n "$p" ] && [ ! -d "/proc/$p" ]; then
+    rm -f /tmp/.ntpsync.lock/pid
+    rmdir /tmp/.ntpsync.lock 2>/dev/null
+    mkdir /tmp/.ntpsync.lock 2>/dev/null || return 1
+    echo $$ > /tmp/.ntpsync.lock/pid
+    return 0
+  fi
+  return 1
+}
+sync_unlock() {
+  rm -f /tmp/.ntpsync.lock/pid 2>/dev/null
+  rmdir /tmp/.ntpsync.lock 2>/dev/null
+}
+
+# 按 system.ntp.server 顺序逐个探测：每次只问一个上游，首个出现回复的即采用并校准；
+# 不可达的按顺序继续试下一个，尝试链写入探测文件与历史。输出一行 JSON。
+do_sync() {
+  ups=$(upstream_list)
+  ts=$(date '+%Y-%m-%d %H:%M:%S')
+  tried=""
+  line=""
+  for h in $ups; do
+    case "$h" in
+      *[!a-zA-Z0-9.:_-]*) continue ;;
+    esac
+    out=$(/usr/bin/timeout -t 4 /usr/sbin/ntpd -d -q -n -4 -p "$h" 2>&1)
+    line=$(printf '%s\n' "$out" | grep 'reply from' | head -1)
+    if [ -n "$line" ]; then
+      tried="${tried:+$tried|}$h"
+      break
+    fi
+    tried="${tried:+$tried|}$h:fail"
+  done
+
+  if [ -z "$line" ]; then
+    [ -n "$tried" ] || tried="-"
+    write_probe "$ts" "-" 0 0 0 0 "$tried"
+    printf '{"ok":0,"msg":"no reply","ts":"%s","tried":"%s"}\n' "$ts" "$tried"
+    return 1
+  fi
+
+  ip=$(printf '%s\n' "$line" | sed -n 's/.*reply from \([^:]*\):.*/\1/p')
+  off=$(printf '%s\n' "$line" | sed -n 's/.*offset:\([-+0-9.]*\).*/\1/p')
+  dly=$(printf '%s\n' "$line" | sed -n 's/.*delay:\([0-9.]*\).*/\1/p')
+  strat=$(printf '%s\n' "$line" | sed -n 's/.*strat:\([0-9]*\).*/\1/p')
+  off_ms=$(awk -v v="${off:-0}" 'BEGIN{printf "%.0f", v*1000}')
+  dly_ms=$(awk -v v="${dly:-0}" 'BEGIN{printf "%.1f", v*1000}')
+  [ -n "$ip" ] || ip="-"
+  [ -n "$strat" ] || strat=0
+  write_probe "$ts" "$ip" "$off_ms" "$dly_ms" "$strat" 1 "$tried"
+  # 成功校准后沿用原厂状态文件格式，供页面「上次校时」显示
+  printf 'ok,%s\n' "$(date '+%Y%m%d%H%M%S')" > /tmp/ntp.status
+  printf '{"ok":1,"ts":"%s","peer":"%s","offset_ms":%s,"delay_ms":%s,"strat":%s,"tried":"%s"}\n' \
+    "$ts" "$ip" "$off_ms" "$dly_ms" "$strat" "$tried"
+  return 0
 }
 
 case "$(gp a)" in
@@ -111,7 +185,9 @@ status)
   run=0
   [ -n "$pid" ] && [ "$listen" = "1" ] && run=1
   syncing=0
-  grep -q 'ntpsetclock' /etc/crontabs/root 2>/dev/null && syncing=1
+  if grep -q 'ntpsetclock' /etc/crontabs/root 2>/dev/null || grep -q 'a=auto' /etc/crontabs/root 2>/dev/null; then
+    syncing=1
+  fi
   now=$(date '+%Y-%m-%d %H:%M:%S')
 
   ensure_ntpin
@@ -141,12 +217,12 @@ status)
 
   probe_json=null
   if [ -s /tmp/ntp.probe ]; then
-    probe_json=$(awk -F, '{printf "{\"ts\":\"%s\",\"peer\":\"%s\",\"offset_ms\":%s,\"delay_ms\":%s,\"strat\":%s,\"ok\":%s}", $1,$2,$3,$4,$5,$6}' /tmp/ntp.probe)
+    probe_json=$(awk -F, '{printf "{\"ts\":\"%s\",\"peer\":\"%s\",\"offset_ms\":%s,\"delay_ms\":%s,\"strat\":%s,\"ok\":%s,\"tried\":\"%s\"}", $1,$2,$3,$4,$5,$6,$7}' /tmp/ntp.probe)
   fi
 
   hist_json=""
   if [ -s /tmp/ntp.hist ]; then
-    hist_json=$(tail -6 /tmp/ntp.hist | awk -F, '{printf "%s{\"ts\":\"%s\",\"peer\":\"%s\",\"offset_ms\":%s,\"delay_ms\":%s,\"strat\":%s,\"ok\":%s}", (NR>1?",":""), $1,$2,$3,$4,$5,$6}')
+    hist_json=$(tail -6 /tmp/ntp.hist | awk -F, '{printf "%s{\"ts\":\"%s\",\"peer\":\"%s\",\"offset_ms\":%s,\"delay_ms\":%s,\"strat\":%s,\"ok\":%s,\"tried\":\"%s\"}", (NR>1?",":""), $1,$2,$3,$4,$5,$6,$7}')
   fi
 
   hdr
@@ -155,38 +231,14 @@ status)
     "$served" "$lc_json" "$lsync_ok" "$lsync_at" "$probe_json" "$hist_json"
   ;;
 
-sync)
-  ups=$(upstream_list)
-  if [ -z "$ups" ]; then
-    hdr; printf '{"ok":0,"msg":"no upstream"}\n'; exit 0
+sync|auto)
+  if ! sync_lock; then
+    hdr; printf '{"ok":0,"msg":"busy","ts":"%s"}\n' "$(date '+%Y-%m-%d %H:%M:%S')"; exit 0
   fi
-  cmd="/usr/sbin/ntpd -d -q -n -4"
-  for h in $ups; do
-    case "$h" in
-      *[!a-zA-Z0-9.:_-]*) continue ;;
-    esac
-    cmd="$cmd -p $h"
-  done
-  out=$($cmd 2>&1)
-  line=$(printf '%s\n' "$out" | grep 'reply from' | tail -1)
-  ts=$(date '+%Y-%m-%d %H:%M:%S')
-  if [ -z "$line" ]; then
-    write_probe "$ts" "-" 0 0 0 0
-    hdr; printf '{"ok":0,"msg":"no reply","ts":"%s"}\n' "$ts"
-    exit 0
-  fi
-  ip=$(printf '%s\n' "$line" | sed -n 's/.*reply from \([^:]*\):.*/\1/p')
-  off=$(printf '%s\n' "$line" | sed -n 's/.*offset:\([-+0-9.]*\).*/\1/p')
-  dly=$(printf '%s\n' "$line" | sed -n 's/.*delay:\([0-9.]*\).*/\1/p')
-  strat=$(printf '%s\n' "$line" | sed -n 's/.*strat:\([0-9]*\).*/\1/p')
-  off_ms=$(awk -v v="${off:-0}" 'BEGIN{printf "%.0f", v*1000}')
-  dly_ms=$(awk -v v="${dly:-0}" 'BEGIN{printf "%.1f", v*1000}')
-  [ -n "$ip" ] || ip="-"
-  [ -n "$strat" ] || strat=0
-  write_probe "$ts" "$ip" "$off_ms" "$dly_ms" "$strat" 1
+  res=$(do_sync)
+  sync_unlock
   hdr
-  printf '{"ok":1,"ts":"%s","peer":"%s","offset_ms":%s,"delay_ms":%s,"strat":%s}\n' \
-    "$ts" "$ip" "$off_ms" "$dly_ms" "$strat"
+  printf '%s\n' "$res"
   ;;
 
 on|off)
