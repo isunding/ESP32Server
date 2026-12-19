@@ -430,7 +430,7 @@ function render(){
     $('curDly').textContent = p.delay_ms + ' ms';
     $('curPeer').textContent = p.peer || '—';
     $('curTried').textContent = (p.tried && fmtTried(p.tried)) || p.peer || '—';
-    $('curMeta').textContent = 'strat ' + p.strat + ' · ' + p.ts;
+    $('curMeta').textContent = 'Stratum ' + p.strat + ' · ' + p.ts;
   } else {
     $('curOff').textContent = '—';
     $('curOff').className = 'v';

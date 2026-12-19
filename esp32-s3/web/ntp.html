@@ -516,7 +516,10 @@ function render(lag) {
         + '<span class="v" title="' + MR.esc(lchain) + '">' + MR.esc(lchain) + "</span></div>" : "") +
       '<div class="nrow"><span class="k">往返延迟</span><span class="v">' +
         (last.delay === null || last.delay === undefined ? "—" : last.delay + " ms") + "</span></div>" +
-      '<div class="nrow"><span class="k">时钟偏差</span><span class="v">' + MR.esc(offTxt) + "</span></div>";
+      '<div class="nrow"><span class="k">时钟偏差</span><span class="v">' + MR.esc(offTxt) + "</span></div>" +
+      '<div class="nrow"><span class="k">层级 / 测量时刻</span><span class="v">' +
+        MR.esc((last.strat === null || last.strat === undefined ? "—" : "Stratum " + last.strat) +
+               " · " + (last.time || "—")) + "</span></div>";
   }
 
   var hs = (S.history || []).slice().reverse();

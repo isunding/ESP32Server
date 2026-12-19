@@ -64,7 +64,7 @@ def _yield(cb):
 
 
 def _query(host, timeout, yield_cb=None):
-    """发一个 SNTP 请求，返回 (utc_sec, utc_ms, rtt_ms)。失败抛异常。"""
+    """发一个 SNTP 请求，返回 (utc_sec, utc_ms, rtt_ms, stratum)。失败抛异常。"""
     pkt = bytearray(48)
     pkt[0] = 0x1B  # LI=0 VN=3 Mode=3(client)
 
@@ -95,6 +95,7 @@ def _query(host, timeout, yield_cb=None):
     if not data or len(data) < 48:
         raise OSError("short reply")
 
+    stratum = data[1]
     secs, frac = struct.unpack("!II", data[40:48])
     sec = secs - NTP_DELTA
     ms = frac * 1000 // 4294967296
@@ -106,7 +107,7 @@ def _query(host, timeout, yield_cb=None):
         sec += ms // 1000
         ms %= 1000
 
-    return sec, ms, rtt
+    return sec, ms, rtt, stratum
 
 
 def _set_rtc(sec, ms, tz_off):
@@ -141,9 +142,9 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
                                   ntpsrv._anchor[2])
 
     res = {"ok": False, "host": None, "tried": [], "delay": None,
-           "offset": None, "time": None, "first": not had}
+           "offset": None, "time": None, "strat": None, "first": not had}
 
-    def commit(sec, ms, rtt, host):
+    def commit(sec, ms, rtt, host, strat):
         ticks = time.ticks_ms()
         ntpsrv.set_anchor(sec, ms, ticks, tz_off)
         _set_rtc(sec, ms, tz_off)
@@ -151,6 +152,7 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
         res["host"] = IP_ALIAS.get(host, host)
         res["delay"] = rtt
         res["time"] = ntpsrv.now_local_str()
+        res["strat"] = strat
         # 前面候选失败时写入的 err 不能带进成功结果
         res.pop("err", None)
         if had and old_sec is not None:
@@ -173,7 +175,7 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
         res["tried"].append(h)
         print("[ntp] try", h)
         try:
-            sec, ms, rtt = _query(h, timeout, yield_cb)
+            sec, ms, rtt, strat = _query(h, timeout, yield_cb)
         except Exception as e:
             res["err"] = repr(e)[:48]
             # DNS 不通时后面几个域名一样不通，别再各等一次，直接走 IP 兜底
@@ -181,25 +183,25 @@ def sync(hosts, tz_off=8 * 3600, timeout=4, yield_cb=None, fallback_ips=None):
                 dns_broken = True
                 break
             continue
-        commit(sec, ms, rtt, h)
+        commit(sec, ms, rtt, h, strat)
         break
 
     if not res["ok"] and dns_broken:
         for h in (fallback_ips or []):
             res["tried"].append(h)
             try:
-                sec, ms, rtt = _query(h, timeout, yield_cb)
+                sec, ms, rtt, strat = _query(h, timeout, yield_cb)
             except Exception as e:
                 res["err"] = repr(e)[:48]
                 continue
-            commit(sec, ms, rtt, h)
+            commit(sec, ms, rtt, h, strat)
             break
 
     last = res
     history.append({"time": res["time"], "ok": res["ok"], "host": res["host"],
                     "delay": res["delay"], "offset": res["offset"],
-                    "first": res["first"], "err": res.get("err"),
-                    "tried": list(res["tried"])})
+                    "first": res["first"], "strat": res["strat"],
+                    "err": res.get("err"), "tried": list(res["tried"])})
     while len(history) > MAX_HIST:
         history.pop(0)
 
