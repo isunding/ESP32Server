@@ -4,18 +4,25 @@
 
 ## 项目
 
-ESP32 + MicroPython 的无头终端服务器：单线程 HTTP 服务，向局域网提供 7 个页面与一组 API，
-数据来自路由器的 CGI 接口。固件源码有两份板级副本——`esp32/`（ESP32-D0WD-V3）与
-`esp32-s3/`（ESP32-S3 N16R8），逻辑一致，差异只在 LED 驱动、WiFi 省电、内存布局与频率管理。
+ESP32 + MicroPython 的无头终端服务器：单线程 HTTP 服务，向局域网提供页面与一组 API，
+数据来自路由器的 CGI 接口。固件源码有两份板级副本——`esp32/`（ESP32-D0WD-V3，网页入口
+`miniweb.py`）与 `esp32-s3/`（ESP32-S3 N16R8，入口 `main.py`），公共模块与页面同名对应，
+板级差异集中在 LED 驱动、WiFi 省电、内存布局、频率管理以及下方的白名单文件。
 文档在 `docs/`，路由器端组件在 `mirouter/`。
 
 运行环境约束：单线程、可用 TCP PCB 约 10 个；ESP32 版堆约 70KB，
 S3 版 Python 堆在 8MB PSRAM、内部 SRAM 留给 WiFi 与 lwIP。
 
 **两个目录要同步改**：页面、路由、API 的改动必须同时落到 `esp32/` 与 `esp32-s3/`，
-除非改动本身是板级差异（LED / 频率 / 内存 / 外设）。唯一允许的例外是 `news.html`、
-`quake.html`、`dht.html` 三页及其 `/api/news`、`/api/quake`、`/api/dht` 与 `env.py`——
-它们只有 S3 版有（CI 里列了白名单）。
+除非改动本身是板级差异（LED / 频率 / 内存 / 外设）。板级差异在 CI 的「板级目录结构一致」
+一步以白名单登记，其余文件必须一一对应：
+
+- S3 版独有：`web|www` 下的 `dht.html`、`market.html`、`ntp.html`、`ota.html` 四页（及其页面
+  使用的 `/api/dht`、`/api/quote`、`/api/ntp` 等接口），`env.py`，以及 OTA 相关脚本
+  `scripts/ota.py`、`ota_menu.py`、`pack_ota.py`、`upgrade.py`
+- 旧板独有：`miniweb.py`（网页入口）
+
+公开页面以 `README.md` 的功能表为准；新增或删改白名单文件时，CI 与本节同步更新。
 
 ## 路由器端 CGI
 
